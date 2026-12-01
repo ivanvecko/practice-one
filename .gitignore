@@ -1,0 +1,109 @@
+# =============================================================================
+# General-purpose .gitignore
+# Stack is not chosen yet: this covers OS/editor noise, secrets, and the most
+# likely languages (Node/TypeScript, Python). Trim or extend once the stack is set.
+# =============================================================================
+
+# --- OS ----------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*~
+
+# --- Editors / IDEs ----------------------------------------------------------
+.idea/
+*.iml
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+*.swp
+*.swo
+.history/
+.fleet/
+.zed/
+
+# --- Environment & secrets ---------------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+secrets/
+*.local
+
+# --- Claude Code (personal settings only; shared .claude/ config stays tracked)
+.claude/settings.local.json
+
+# --- Logs --------------------------------------------------------------------
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# --- Node / TypeScript / frontend --------------------------------------------
+node_modules/
+.pnpm-store/
+.npm/
+.yarn/*
+!.yarn/releases
+!.yarn/plugins
+.turbo/
+.next/
+.nuxt/
+.svelte-kit/
+.vite/
+.parcel-cache/
+.cache/
+dist/
+build/
+out/
+*.tsbuildinfo
+.eslintcache
+.stylelintcache
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# --- Testing / coverage ------------------------------------------------------
+coverage/
+.coverage
+.coverage.*
+htmlcov/
+.nyc_output/
+junit*.xml
+playwright-report/
+test-results/
+
+# --- Local data & databases --------------------------------------------------
+*.sqlite
+*.sqlite3
+*.db
+data/raw/
+data/cache/
+tmp/
+temp/
+
+# --- Infrastructure ----------------------------------------------------------
+.terraform/
+*.tfstate
+*.tfstate.*
+docker-compose.override.yml
