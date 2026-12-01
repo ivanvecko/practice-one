@@ -6,14 +6,20 @@
 If anything fails in phase 1 (MCUAPI down, too many errors), phase 2 never starts, so
 the database stays exactly as it was. If anything fails in phase 2, the transaction is
 rolled back, with the same result.
+
+Phase 2 also refuses to delete a large part of any table (the "mass-delete guard"). An
+empty or cut-short answer from MCUAPI can still add up to its own `total`, and would
+otherwise look exactly like "everything was removed upstream".
 """
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from mcu_guide.db.base import Base
 from mcu_guide.db.models import TitleKind
 from mcu_guide.importer.loader import (
     replace_appearances,
@@ -41,6 +47,16 @@ from mcu_guide.importer.records import (
 )
 
 PROGRESS_EVERY_N_TITLES = 25
+
+# The mass-delete guard stops the import when a table would lose more than
+# MASS_DELETE_MIN_ROWS rows *and* more than MASS_DELETE_PERCENT of its rows. Normal
+# upstream changes (a few records removed or merged) stay well under both.
+MASS_DELETE_MIN_ROWS = 10
+MASS_DELETE_PERCENT = 20
+
+
+class MassDeleteError(Exception):
+    """The import would delete too much at once, so nothing was written."""
 
 
 @dataclass
@@ -87,7 +103,10 @@ def run_import(
     session_factory: sessionmaker[Session],
     client: McuApiClient,
     progress: Callable[[str], None] = print,
+    allow_mass_delete: bool = False,
 ) -> ImportReport:
+    """Raises McuApiError if the fetch fails, and MassDeleteError if the import would
+    delete too much (unless `allow_mass_delete`). Either way, nothing is written."""
     started_at = time.monotonic()
     data = fetch_all(client, progress)
 
@@ -95,6 +114,8 @@ def run_import(
     report = ImportReport()
     # `begin()` commits when the block ends normally and rolls back if it raises.
     with session_factory.begin() as session:
+        rows_before = count_rows(session)
+
         title_ids = upsert_titles(session, data.titles)
         person_ids = upsert_people(session, data.people)
         character_ids, warnings = upsert_characters(session, data.characters, title_ids)
@@ -114,11 +135,45 @@ def run_import(
         report.timeline_entries, warnings = replace_timeline(session, data.timeline, title_ids)
         report.warnings += warnings
 
+        # The writes above are not committed yet, so raising here undoes all of them.
+        rows_after = count_rows(session)
+        too_much = tables_with_mass_deletes(rows_before, rows_after)
+        if too_much and not allow_mass_delete:
+            changes = ", ".join(
+                f"{table}: {rows_before[table]} -> {rows_after[table]} rows" for table in too_much
+            )
+            raise MassDeleteError(f"The import would delete too much ({changes})")
+
     report.titles = len(title_ids)
     report.people = len(person_ids)
     report.characters = len(character_ids)
     report.duration_s = time.monotonic() - started_at
     return report
+
+
+def count_rows(session: Session) -> dict[str, int]:
+    """The number of rows in every table, by table name. Covers every table on
+    `Base.metadata`, so tables added in later stages are guarded too."""
+    return {
+        table.name: session.scalar(select(func.count()).select_from(table)) or 0
+        for table in Base.metadata.sorted_tables
+    }
+
+
+def tables_with_mass_deletes(
+    rows_before: Mapping[str, int], rows_after: Mapping[str, int]
+) -> list[str]:
+    """The tables that lost more than MASS_DELETE_MIN_ROWS rows and more than
+    MASS_DELETE_PERCENT of their rows. A table that grew or kept its size is never listed.
+    """
+    flagged: list[str] = []
+    for table, before in rows_before.items():
+        lost = before - rows_after[table]
+        # `lost * 100 > before * percent` is "lost / before > percent / 100" in whole
+        # numbers, so there is no rounding and no division by zero for empty tables.
+        if lost > MASS_DELETE_MIN_ROWS and lost * 100 > before * MASS_DELETE_PERCENT:
+            flagged.append(table)
+    return flagged
 
 
 def fetch_all(client: McuApiClient, progress: Callable[[str], None]) -> FetchedData:

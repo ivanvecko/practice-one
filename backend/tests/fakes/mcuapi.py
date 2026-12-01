@@ -193,6 +193,15 @@ def in_title(item: Item, role_type: str, appeared_in: str) -> Item:
     return item | {"role_type": role_type, "appeared_in": appeared_in}
 
 
+def sample_dataset_with_many_people() -> FakeMcuApi:
+    """The sample dataset plus 20 people who play no one. With 23 people, losing all of
+    them is big enough to trip the import's mass-delete guard (the sample alone is too
+    small for that)."""
+    fake = sample_dataset()
+    fake.people += [person(100 + n, f"Extra Actor {n}") for n in range(20)]
+    return fake
+
+
 def sample_dataset() -> FakeMcuApi:
     """A tiny MCU-like dataset shared by the loader and import tests.
 

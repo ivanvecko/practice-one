@@ -39,6 +39,11 @@ make db-setup migrate import
   MCUAPI's limit of 100 requests per minute. Run it again whenever you want fresh data: it
   updates existing rows and removes ones that MCUAPI no longer has.
 
+  As a safety check, the import stops without changing anything if a table would lose
+  more than 10 rows and more than 20% of its rows at once. That usually means MCUAPI sent
+  incomplete data. If MCUAPI really did remove that many records, run
+  `cd backend && uv run mcu-guide import --allow-mass-delete`.
+
 ## Tests and checks
 
 ```bash

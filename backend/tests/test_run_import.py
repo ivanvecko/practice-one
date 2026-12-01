@@ -7,8 +7,18 @@ from sqlalchemy.orm import Session, sessionmaker
 from mcu_guide.db.base import Base
 from mcu_guide.db.models import Character, Title, TitleKind
 from mcu_guide.importer.mcuapi_client import McuApiError
-from mcu_guide.importer.run import ImportReport, run_import
-from tests.fakes.mcuapi import client_for, movie, sample_dataset
+from mcu_guide.importer.run import (
+    ImportReport,
+    MassDeleteError,
+    run_import,
+    tables_with_mass_deletes,
+)
+from tests.fakes.mcuapi import (
+    client_for,
+    movie,
+    sample_dataset,
+    sample_dataset_with_many_people,
+)
 
 
 def noop(_: str) -> None:
@@ -95,6 +105,49 @@ def test_records_removed_upstream_are_deleted(
     # The scene in movie 1 stays, but the movie it teased is gone.
     assert counts["post_credit_scenes"] == 1
     assert any("teases unknown title" in w for w in report.warnings)
+
+
+@pytest.mark.parametrize(
+    "rows_before,rows_after,flagged",
+    [
+        (378, 0, True),  # everything gone: the "MCUAPI sent an empty list" case
+        (100, 80, False),  # lost 20 rows, exactly 20%: still allowed
+        (100, 79, True),  # lost 21 rows, over 20%
+        (11, 0, True),  # lost 11 rows, over 10 rows and over 20%
+        (10, 0, False),  # lost 10 rows: small tables may lose up to 10
+        (3, 2, False),  # a normal small removal upstream
+        (0, 5, False),  # the first import only adds rows
+        (5, 5, False),
+    ],
+)
+def test_tables_with_mass_deletes(rows_before: int, rows_after: int, flagged: bool) -> None:
+    result = tables_with_mass_deletes({"people": rows_before}, {"people": rows_after})
+    assert result == (["people"] if flagged else [])
+
+
+def test_import_refuses_mass_delete_and_leaves_database_unchanged(
+    session_factory: sessionmaker[Session],
+) -> None:  # Review finding 1
+    run_import(session_factory, client_for(sample_dataset_with_many_people()), progress=noop)
+    before = table_counts(session_factory)
+    # MCUAPI answers /people with an empty list whose total is 0. The pages add up, so
+    # the fetch succeeds; only the guard can tell this apart from a real removal.
+    emptied = sample_dataset_with_many_people()
+    emptied.people = []
+    with pytest.raises(MassDeleteError, match="people: 23 -> 0 rows"):
+        run_import(session_factory, client_for(emptied), progress=noop)
+    assert table_counts(session_factory) == before
+
+
+def test_allow_mass_delete_lets_the_import_remove_many_rows(
+    session_factory: sessionmaker[Session],
+) -> None:
+    run_import(session_factory, client_for(sample_dataset_with_many_people()), progress=noop)
+    emptied = sample_dataset_with_many_people()
+    emptied.people = []
+    run_import(session_factory, client_for(emptied), progress=noop, allow_mass_delete=True)
+    counts = table_counts(session_factory)
+    assert (counts["people"], counts["character_actors"]) == (0, 0)
 
 
 def test_summary_lists_counts_duration_and_warnings() -> None:
