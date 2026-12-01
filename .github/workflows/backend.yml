@@ -1,0 +1,49 @@
+name: backend
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-latest
+
+    # A throwaway Postgres 18 with pgvector for the tests. This runs on GitHub's own
+    # runners; nothing here needs Docker Desktop.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/mcu_guide_test
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-uv publishes only exact version tags (no "v10" shortcut).
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install dependencies
+        working-directory: backend
+        run: uv sync --locked
+
+      - name: Create the test database
+        run: psql "postgresql://postgres:postgres@localhost:5432/postgres" -c "create database mcu_guide_test"
+
+      - name: Lint, format and types
+        run: make check
+
+      - name: Tests
+        run: make test
