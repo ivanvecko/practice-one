@@ -7,7 +7,7 @@ PG_BIN ?= /opt/homebrew/opt/postgresql@18/bin
 
 DATABASES := mcu_guide mcu_guide_test
 
-.PHONY: db-setup migrate import test check fmt
+.PHONY: db-setup migrate import wiki embed test check fmt
 
 ## Create the main and the test database (skips any that already exist).
 db-setup:
@@ -26,6 +26,14 @@ migrate:
 ## Copy all MCUAPI data into the main database.
 import:
 	cd backend && uv run mcu-guide import
+
+## Match titles to Wikipedia, store their story text as chunks, and embed it (needs Ollama).
+wiki:
+	cd backend && uv run mcu-guide wiki
+
+## Embed only the chunks that still need it (after Ollama was down, or a new EMBED_MODEL).
+embed:
+	cd backend && uv run mcu-guide embed
 
 ## Run the tests (they use the test database).
 test:

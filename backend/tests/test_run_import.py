@@ -48,6 +48,9 @@ def test_import_loads_sample_dataset(session_factory: sessionmaker[Session]) -> 
         "appearances": 6,
         "post_credit_scenes": 1,
         "timeline_entries": 3,
+        # The MCUAPI import never touches the Wikipedia tables.
+        "wiki_articles": 0,
+        "wiki_chunks": 0,
     }
 
 
