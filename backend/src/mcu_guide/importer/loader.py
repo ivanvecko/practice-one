@@ -44,7 +44,8 @@ from mcu_guide.importer.records import (
 def upsert_titles(session: Session, records: Sequence[TitleRecord]) -> dict[TitleKey, int]:
     """Returns a map from each title's MCUAPI key to its database id."""
     if records:
-        # TitleRecord has exactly the Title columns (except `id`), so asdict() gives a row.
+        # TitleRecord has exactly the MCUAPI columns of Title, so asdict() gives a row. The
+        # Wikipedia link columns aren't in it, so this upsert never changes them.
         rows = [asdict(record) for record in records]
         statement = pg_insert(Title).values(rows)
         # INSERT ... ON CONFLICT (kind, source_id) DO UPDATE SET <every other column>

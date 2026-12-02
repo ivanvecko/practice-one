@@ -1,0 +1,20 @@
+# Our own choice of English Wikipedia article for an MCUAPI title, used when the automatic
+# matching (Wikidata by IMDb id, then a Wikipedia search) picks the wrong article or none.
+# `mcu-guide wiki` reads this file first.
+#
+# Only article names go here, never article text: Wikipedia text is CC BY-SA and stays out
+# of git.
+#
+# Format: kind (movie or show) -> MCUAPI id -> the exact article name, or null when the
+# title has no article yet (it is then skipped instead of listed as unmatched). Put a name
+# that contains ": " in quotes. The comment after each entry names the title.
+#
+# A title whose Wikidata link only leads to a section of another article (like "Avengers:
+# Secret Wars" -> a section of "Marvel Cinematic Universe: Phase Six") needs no entry: it
+# stays unmatched by itself, and is matched once it has an article of its own.
+movie:
+  # Announced films without an article yet.
+  53: null  # Ghost Rider (2028)
+  54: null  # Black Panther 3 (2028)
+  76: null  # Untitled X-Men film (2028)
+show: {}

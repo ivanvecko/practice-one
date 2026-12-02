@@ -29,6 +29,21 @@ class Settings(BaseSettings):
     # 0.7 s between requests is about 85 requests/min, under MCUAPI's limit of 100.
     mcuapi_min_request_interval_s: float = 0.7
 
+    # Wikidata finds a title's Wikipedia article by its IMDb id; Wikipedia gives the text.
+    wikidata_api_url: str = "https://www.wikidata.org/w/api.php"
+    wikipedia_api_url: str = "https://en.wikipedia.org/w/api.php"
+    # Wikimedia limits API clients per minute (new in 2026): 10 requests/min for a
+    # User-Agent without contact information, like the generic default above, and 200/min
+    # for one with contact information (a website or email). 6.5 s stays under 10/min.
+    # With contact information in HTTP_USER_AGENT, 0.35 s stays under 200/min.
+    wikimedia_min_request_interval_s: float = 6.5
+
+    # Ollama runs natively (a Homebrew service) and makes the embeddings.
+    ollama_base_url: str = "http://localhost:11434"
+    # Stored next to every embedding, so changing it re-embeds every chunk. An exact tag
+    # (not "latest") means the stored name always identifies the exact model build.
+    embed_model: str = "nomic-embed-text:v1.5"
+
 
 def get_settings() -> Settings:
     """Returns fresh settings on every call (no cache), so tests can change env vars."""

@@ -4,10 +4,13 @@ A practice project: a chat agent that answers questions about Marvel films and T
 our own database, running on local models through Ollama, plus a few list pages.
 
 - Design: [docs/superpowers/specs/2026-12-01-mcu-guide-design.md](docs/superpowers/specs/2026-12-01-mcu-guide-design.md)
-- Current plan: [docs/superpowers/plans/2026-12-01-mcu-guide-plan-1-data-import.md](docs/superpowers/plans/2026-12-01-mcu-guide-plan-1-data-import.md)
+- Plans: [stage 1, MCUAPI import](docs/superpowers/plans/2026-12-01-mcu-guide-plan-1-data-import.md),
+  [stage 2, Wikipedia](docs/superpowers/plans/2026-12-01-mcu-guide-plan-2-wikipedia.md)
 
 So far the backend can copy all [MCUAPI](https://github.com/AugustoMarcelo/mcuapi) data into
-Postgres. Wikipedia, the agent and the web app come in later stages.
+Postgres, match every title to its English Wikipedia article, and store the articles' story
+text as embedded chunks for the agent's plot search. The agent and the web app come in later
+stages.
 
 ## Prerequisites (macOS)
 
@@ -23,18 +26,29 @@ Postgres. Wikipedia, the agent and the web app come in later stages.
   `psql` yourself, add `/opt/homebrew/opt/postgresql@18/bin` to your PATH.
 - [uv](https://docs.astral.sh/uv/) (`brew install uv`). It installs Python 3.14 and the
   packages by itself.
+- [Ollama](https://ollama.com), installed natively and run as a background service, with the
+  embedding model (274 MB):
 
-No container runtime is needed. (Docker Desktop must not be used for this project.)
+  ```bash
+  brew install ollama
+  brew services start ollama
+  ollama pull nomic-embed-text:v1.5
+  ```
+
+No container runtime is needed. (Docker Desktop must not be used for this project. Ollama
+runs natively anyway, because containers on macOS can't use the GPU.)
 
 ## First run
 
 ```bash
 cp .env.example .env
-make db-setup migrate import
+make db-setup migrate import wiki
 ```
 
 - `db-setup` creates the `mcu_guide` and `mcu_guide_test` databases.
-- `migrate` creates the tables.
+- `migrate` creates the tables. Run it again after pulling a new stage: every command
+  first checks that the database is at the newest migration, and stops with "Run `make
+  migrate` first" if it isn't.
 - `import` copies everything from MCUAPI. It takes a few minutes because it stays under
   MCUAPI's limit of 100 requests per minute. Run it again whenever you want fresh data: it
   updates existing rows and removes ones that MCUAPI no longer has.
@@ -44,10 +58,33 @@ make db-setup migrate import
   incomplete data. If MCUAPI really did remove that many records, run
   `cd backend && uv run mcu-guide import --allow-mass-delete`.
 
+- `wiki` finds each title's English Wikipedia article, keeps the lead and the story
+  sections (Plot, Premise, Synopsis, Episodes), cuts them into chunks, and embeds the
+  chunks with Ollama. Run it after every `import`. Text that didn't change keeps its
+  embedding. It's slow on purpose: Wikimedia allows only 10 requests a minute for a
+  User-Agent without contact details, so a run takes about 50 minutes. If you put contact
+  details in `HTTP_USER_AGENT` in your `.env` (see `.env.example`), the limit is 200 a
+  minute and you can lower `WIKIMEDIA_MIN_REQUEST_INTERVAL_S` to 0.35.
+
+### When `wiki` reports unmatched titles
+
+Matching tries, in order: our own choice in
+[`backend/data/wikipedia_overrides.yaml`](backend/data/wikipedia_overrides.yaml), then
+Wikidata (by the title's IMDb id), then a Wikipedia search that is accepted only when one
+result clearly is the title. Titles it can't place are listed under "Unmatched titles". To
+fix one, add its MCUAPI id and the exact article name to the overrides file, or `null` if
+the title has no article yet (for example an announced film), then run `make wiki` again.
+
+### Embeddings only
+
+`make embed` embeds the chunks that still need it, without asking Wikipedia anything. Use
+it when `wiki` said Ollama wasn't running, or after changing `EMBED_MODEL` in `.env` (every
+chunk is then embedded again with the new model).
+
 ## Tests and checks
 
 ```bash
-make test    # pytest, against the mcu_guide_test database
+make test    # pytest, against the mcu_guide_test database (no network, no Ollama)
 make check   # ruff lint + format check, mypy (strict)
 make fmt     # fix formatting
 ```
@@ -56,5 +93,7 @@ CI runs the same checks on every push and pull request (`.github/workflows/backe
 
 ## Data and secrets
 
-Downloaded data (MCUAPI records, later Wikipedia text) lives only in your local database and
-never goes into git. Test fixtures are small and invented. `.env` is git-ignored.
+Downloaded data (MCUAPI records and Wikipedia text) lives only in your local database and
+never goes into git. Wikipedia text is licensed CC BY-SA; the web app will credit it next to
+the sources. The overrides file holds only our own title-to-article-name pairs. Test
+fixtures are small and invented. `.env` is git-ignored.

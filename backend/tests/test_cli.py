@@ -1,17 +1,30 @@
-"""`mcu-guide import`, run in-process against the test database and the fake MCUAPI."""
+"""The `mcu-guide` commands, run in-process against the test database and the fakes."""
+
+from pathlib import Path
 
 import pytest
+from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from mcu_guide import cli
 from mcu_guide.cli import main
 from mcu_guide.config import Settings, get_settings
+from mcu_guide.db.models import WikiChunk
 from mcu_guide.importer.mcuapi_client import McuApiClient
+from mcu_guide.wiki.wikimedia_client import WikimediaClient
+from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.mcuapi import (
     FakeMcuApi,
     client_for,
     sample_dataset,
     sample_dataset_with_many_people,
+)
+from tests.fakes.wikimedia import (
+    SAMPLE_TITLES,
+    FakeWikimedia,
+    sample_wiki,
+    seed_titles,
+    wiki_client_for,
 )
 
 
@@ -81,3 +94,144 @@ def test_cli_allow_mass_delete_flag_lets_the_import_finish(
     capsys.readouterr()
     assert main(["import", "--allow-mass-delete"]) == 0
     assert "People: 0" in capsys.readouterr().out
+
+
+# --- `mcu-guide wiki` and `mcu-guide embed` ----------------------------------------------
+
+
+def use_test_database_and_wiki_fakes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    fake: FakeWikimedia,
+    embedder: FakeEmbedder,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", get_settings().test_database_url)
+
+    def fake_build_wikimedia_client(settings: Settings) -> WikimediaClient:
+        return wiki_client_for(fake)
+
+    def fake_build_embedder(settings: Settings) -> FakeEmbedder:
+        return embedder
+
+    monkeypatch.setattr(cli, "build_wikimedia_client", fake_build_wikimedia_client)
+    monkeypatch.setattr(cli, "build_embedder", fake_build_embedder)
+    overrides = tmp_path / "overrides.yaml"
+    overrides.write_text("movie:\n  3: Night Market (heist film)\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "OVERRIDES_PATH", overrides)
+
+
+def unembedded_chunk_count(session_factory: sessionmaker[Session]) -> int:
+    with session_factory() as s:
+        return (
+            s.scalar(
+                select(func.count()).select_from(WikiChunk).where(WikiChunk.embedding.is_(None))
+            )
+            or 0
+        )
+
+
+def test_cli_wiki_prints_report_embeds_and_returns_0(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_titles(session_factory, SAMPLE_TITLES)
+    use_test_database_and_wiki_fakes(monkeypatch, tmp_path, sample_wiki(), FakeEmbedder())
+    assert main(["wiki"]) == 0
+    out = capsys.readouterr().out
+    assert "Matched: 5 (override 1, Wikidata 3, search 1)" in out
+    assert "Embedded 10 chunks with fake-embed" in out
+    assert unembedded_chunk_count(session_factory) == 0
+
+
+def test_cli_wiki_without_titles_returns_1(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    use_test_database_and_wiki_fakes(monkeypatch, tmp_path, sample_wiki(), FakeEmbedder())
+    assert main(["wiki"]) == 1
+    assert "Run `make import` first" in capsys.readouterr().err
+
+
+def test_cli_wiki_returns_1_when_wikimedia_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_titles(session_factory, SAMPLE_TITLES)
+    broken = sample_wiki()
+    broken.fail_after_requests = 0
+    use_test_database_and_wiki_fakes(monkeypatch, tmp_path, broken, FakeEmbedder())
+    assert main(["wiki"]) == 1
+    error_output = capsys.readouterr().err
+    assert "Wikipedia step failed" in error_output
+    assert "The database was not changed" in error_output
+
+
+def test_cli_wiki_keeps_text_when_ollama_is_down(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:  # Review Focus 3
+    seed_titles(session_factory, SAMPLE_TITLES)
+    use_test_database_and_wiki_fakes(monkeypatch, tmp_path, sample_wiki(), FakeEmbedder(fail=True))
+    assert main(["wiki"]) == 1
+    captured = capsys.readouterr()
+    assert "Matched: 5" in captured.out  # the report was still printed
+    assert "Embedding failed" in captured.err and "run `make embed`" in captured.err
+    assert unembedded_chunk_count(session_factory) == 10
+
+
+def test_cli_embed_finishes_after_ollama_returns(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:  # Review Focus 3
+    seed_titles(session_factory, SAMPLE_TITLES)
+    fake = sample_wiki()
+    use_test_database_and_wiki_fakes(monkeypatch, tmp_path, fake, FakeEmbedder(fail=True))
+    assert main(["wiki"]) == 1
+
+    fake.requests.clear()
+    use_test_database_and_wiki_fakes(monkeypatch, tmp_path, fake, FakeEmbedder())
+    assert main(["embed"]) == 0
+    assert "Embedded 10 chunks with fake-embed" in capsys.readouterr().out
+    assert unembedded_chunk_count(session_factory) == 0
+    assert fake.requests == []  # embedding alone never asks Wikipedia
+
+
+@pytest.mark.parametrize("command", ["import", "wiki", "embed"])
+def test_cli_refuses_to_run_on_an_outdated_schema(
+    command: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    engine: Engine,
+    session_factory: sessionmaker[Session],
+) -> None:
+    # Without this check `make wiki` on a database still at 0001 would spend the whole
+    # network phase (about 50 minutes) before failing on the missing wiki tables.
+    seed_titles(session_factory, SAMPLE_TITLES)
+    wikimedia = sample_wiki()
+    mcuapi = sample_dataset()
+    use_test_database_and_wiki_fakes(monkeypatch, tmp_path, wikimedia, FakeEmbedder())
+    monkeypatch.setattr(cli, "build_client", lambda settings: client_for(mcuapi))
+    with engine.begin() as connection:
+        head = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        connection.execute(text("UPDATE alembic_version SET version_num = '0001'"))
+    try:
+        assert main([command]) == 1
+    finally:
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE alembic_version SET version_num = :head"), {"head": head}
+            )
+    error_output = capsys.readouterr().err
+    assert "Run `make migrate` first" in error_output
+    assert wikimedia.requests == [] and mcuapi.requests == []
