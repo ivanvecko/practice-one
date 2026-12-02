@@ -2,7 +2,7 @@
 
 from datetime import UTC, date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from mcu_guide.db.models import Title, TitleKind, WikiArticle, WikiChunk, WikiMatch
@@ -143,6 +143,30 @@ def test_link_titles_sets_and_clears_links(session_factory: sessionmaker[Session
         ]
 
 
+def test_link_titles_skips_and_returns_titles_that_no_longer_exist(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # `make import` may delete a title while `mcu-guide wiki` is still fetching.
+    with session_factory.begin() as s:
+        article_id = upsert_articles(s, [article()], FIRST_FETCH)[101]
+        kept = add_title(s, TitleKind.MOVIE, 1, "Copper Falcon")
+        deleted = add_title(s, TitleKind.MOVIE, 2, "Night Market")
+    with session_factory.begin() as s:
+        s.execute(delete(Title).where(Title.id == deleted))
+    with session_factory.begin() as s:
+        skipped = link_titles(
+            s,
+            {
+                kept: TitleLink(article_id, WikiMatch.SEARCH),
+                deleted: TitleLink(article_id, WikiMatch.SEARCH),
+            },
+        )
+    assert skipped == [deleted]
+    with session_factory() as s:
+        links = s.execute(select(Title.id, Title.wiki_article_id, Title.wiki_match)).all()
+        assert [tuple(row) for row in links] == [(kept, article_id, WikiMatch.SEARCH)]
+
+
 def test_delete_orphan_articles_removes_unreferenced_articles_and_their_chunks(
     session_factory: sessionmaker[Session],
 ) -> None:
@@ -186,3 +210,21 @@ def test_save_embeddings_sets_vector_and_model(session_factory: sessionmaker[Ses
     with session_factory() as s:
         row = s.execute(select(WikiChunk.embedding, WikiChunk.embedding_model)).one()
         assert tuple(row) == ([0.6, 0.8], "fake-embed")
+
+
+def test_save_embeddings_skips_chunks_that_no_longer_exist(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # A `wiki` run may delete a chunk while `embed` is still waiting for its vector.
+    with session_factory.begin() as s:
+        article_id = upsert_articles(s, [article()], FIRST_FETCH)[101]
+        sync_chunks(s, article_id, [draft(0, "A."), draft(1, "B.")])
+        ids = {text: chunk_id for text, (chunk_id, _, _) in stored_chunks(s).items()}
+    with session_factory.begin() as s:
+        s.execute(delete(WikiChunk).where(WikiChunk.id == ids["B."]))
+    with session_factory.begin() as s:
+        saved = save_embeddings(s, "fake-embed", {ids["A."]: [0.6, 0.8], ids["B."]: [0.8, 0.6]})
+    assert saved == 1
+    with session_factory() as s:
+        rows = s.execute(select(WikiChunk.text, WikiChunk.embedding)).all()
+        assert [tuple(row) for row in rows] == [("A.", [0.6, 0.8])]

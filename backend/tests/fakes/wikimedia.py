@@ -42,7 +42,8 @@ class FakeWikimedia:
     imdb_items: dict[str, list[str]] = field(default_factory=dict)  # IMDb id -> Q-ids
     sitelinks: dict[str, str] = field(default_factory=dict)  # Q-id -> enwiki title
     articles: dict[str, FakeArticle] = field(default_factory=dict)  # by title
-    redirects: dict[str, str] = field(default_factory=dict)  # name -> article title
+    # name -> article title, or "<article title>#<section>" for a redirect into a section
+    redirects: dict[str, str] = field(default_factory=dict)
     search_results: dict[str, list[str]] = field(default_factory=dict)  # query -> titles
 
     # Test controls
@@ -144,8 +145,12 @@ class FakeWikimedia:
         query: Json = {}
         title = name
         if name in self.redirects:
-            title = self.redirects[name]
-            query["redirects"] = [{"from": name, "to": title}]
+            title, _, section = self.redirects[name].partition("#")
+            redirect: Json = {"from": name, "to": title}
+            if section:
+                # The real API's shape for a redirect into a section (checked 2026-12-02).
+                redirect["tofragment"] = section
+            query["redirects"] = [redirect]
         article = self.articles.get(title)
         if article is None:
             query["pages"] = [{"ns": 0, "title": title, "missing": True}]

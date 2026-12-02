@@ -51,6 +51,10 @@ class ArticleText:
     revision_id: int
     extract: str  # plain text; headings look like "== Plot ==" (see wiki/sections.py)
     is_disambiguation: bool
+    # Set when the name we asked for only redirects to one section of this article, for
+    # example "Avengers: Secret Wars" -> section "Avengers: Secret Wars (2027)" of
+    # "Marvel Cinematic Universe: Phase Six". Such an article is about more than that name.
+    redirect_section: str | None = None
 
 
 class WikimediaClient:
@@ -201,6 +205,8 @@ class WikimediaClient:
         page = body["query"]["pages"][0]
         if page.get("missing") or page.get("invalid"):
             return None
+        # A redirect into a section is listed with that section's name as "tofragment".
+        redirects = body["query"].get("redirects", [])
         return ArticleText(
             page_id=page["pageid"],
             title=page["title"],
@@ -208,6 +214,7 @@ class WikimediaClient:
             revision_id=page["revisions"][0]["revid"],
             extract=page.get("extract", ""),
             is_disambiguation="disambiguation" in page.get("pageprops", {}),
+            redirect_section=redirects[-1].get("tofragment") if redirects else None,
         )
 
     def episodes_html(self, revision_id: int) -> str | None:

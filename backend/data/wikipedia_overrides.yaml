@@ -8,10 +8,11 @@
 # Format: kind (movie or show) -> MCUAPI id -> the exact article name, or null when the
 # title has no article yet (it is then skipped instead of listed as unmatched). Put a name
 # that contains ": " in quotes. The comment after each entry names the title.
+#
+# A title whose Wikidata link only leads to a section of another article (like "Avengers:
+# Secret Wars" -> a section of "Marvel Cinematic Universe: Phase Six") needs no entry: it
+# stays unmatched by itself, and is matched once it has an article of its own.
 movie:
-  # Its Wikidata link leads to a section of "Marvel Cinematic Universe: Phase Six", not to an
-  # article of its own. Replace null with the article name once one exists.
-  40: null  # Avengers: Secret Wars (2027)
   # Announced films without an article yet.
   53: null  # Ghost Rider (2028)
   54: null  # Black Panther 3 (2028)

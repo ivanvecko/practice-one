@@ -196,6 +196,11 @@ class WikiMatcher:
             return Unmatched(f"override article '{name}' was not found on Wikipedia")
         if article.is_disambiguation:
             return Unmatched(f"override article '{name}' is a disambiguation page")
+        if article.redirect_section is not None:
+            return Unmatched(
+                f"override article '{name}' only redirects to the section "
+                f"'{article.redirect_section}' of '{article.title}'"
+            )
         return Matched(WikiMatch.OVERRIDE, article)
 
     def _match_wikidata(self, title: TitleInfo, imdb_id: str) -> Matched | None:
@@ -226,9 +231,12 @@ class WikiMatcher:
         return Matched(WikiMatch.SEARCH, article)
 
     def _usable_article(self, name: str) -> ArticleText | None:
-        """The article, unless it's missing or a disambiguation page."""
+        """The article, unless it's missing, a disambiguation page, or `name` only
+        redirects to a section of an article about something else."""
         article = self._article(name)
-        return article if article is not None and not article.is_disambiguation else None
+        if article is None or article.is_disambiguation or article.redirect_section is not None:
+            return None
+        return article
 
     def _article(self, name: str) -> ArticleText | None:
         if name not in self._articles_by_name:

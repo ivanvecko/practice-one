@@ -144,7 +144,7 @@ def embed_and_report(session_factory: sessionmaker[Session], settings: Settings)
     except EmbeddingError as error:
         print(
             f"Embedding failed: {error}. The Wikipedia text was saved; "
-            "run `make embed` when Ollama is running.",
+            "run `make embed` once that is fixed.",
             file=sys.stderr,
         )
         return 1

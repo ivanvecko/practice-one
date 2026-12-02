@@ -229,6 +229,54 @@ def test_embedding_failure_keeps_earlier_batches(session_factory: sessionmaker[S
     assert models.count("fake-embed") == 2 and models.count(None) == 8
 
 
+def embedded_count(session_factory: sessionmaker[Session]) -> int:
+    with session_factory() as s:
+        return s.scalar(select(func.count(WikiChunk.embedding))) or 0
+
+
+def test_empty_vector_raises_and_saves_nothing(session_factory: sessionmaker[Session]) -> None:
+    seed_titles(session_factory, SAMPLE_TITLES)
+    run(session_factory, sample_wiki())
+    with pytest.raises(EmbeddingError, match="empty"):
+        embed(session_factory, FakeEmbedder(dimensions=0))
+    assert embedded_count(session_factory) == 0
+
+
+class OneShortVector(FakeEmbedder):
+    """Returns one vector with a number missing, as a broken model might."""
+
+    def embed_documents(self, texts: Any) -> list[list[float]]:
+        vectors = super().embed_documents(texts)
+        return [vectors[0][:-1], *vectors[1:]]
+
+
+def test_vectors_of_different_sizes_raise_and_save_nothing(
+    session_factory: sessionmaker[Session],
+) -> None:
+    # One vector of another size would make every similarity search over the chunks fail.
+    seed_titles(session_factory, SAMPLE_TITLES)
+    run(session_factory, sample_wiki())
+    with pytest.raises(EmbeddingError, match="different sizes"):
+        embed(session_factory, OneShortVector())
+    assert embedded_count(session_factory) == 0
+
+
+def test_vector_size_must_match_stored_vectors_of_the_same_model(
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_titles(session_factory, SAMPLE_TITLES)
+    run(session_factory, sample_wiki())
+    assert embed(session_factory, FakeEmbedder(dimensions=8)) == 10
+
+    edited = sample_wiki()
+    edited.replace_plot("Copper Falcon (2008 film)", NEW_COPPER_FALCON_PLOT)
+    run(session_factory, edited)  # one new chunk to embed
+    # Same model name, but its vectors now have 4 numbers instead of 8.
+    with pytest.raises(EmbeddingError, match="4 numbers, but the stored ones have 8"):
+        embed(session_factory, FakeEmbedder(dimensions=4))
+    assert embedded_count(session_factory) == 9
+
+
 def test_title_removed_upstream_orphans_article_removed_next_run(
     session_factory: sessionmaker[Session],
 ) -> None:
@@ -242,6 +290,56 @@ def test_title_removed_upstream_orphans_article_removed_next_run(
     assert chunks_of(session_factory, "Copper Falcon Returns") == []
     with session_factory() as s:
         assert "Copper Falcon Returns" not in s.scalars(select(WikiArticle.title)).all()
+
+
+def test_title_removed_during_the_run_is_skipped_with_a_warning(
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_titles(session_factory, SAMPLE_TITLES)
+
+    def remove_title_2_before_writing(line: str) -> None:
+        # As if `make import` ran in another terminal, and MCUAPI no longer had title 2.
+        if line.startswith("Writing to the database"):
+            with session_factory.begin() as s:
+                s.execute(delete(Title).where(Title.id == 2))
+
+    report = run_wiki(
+        session_factory,
+        wiki_client_for(sample_wiki()),
+        SAMPLE_OVERRIDES,
+        remove_title_2_before_writing,
+    )
+    assert report.warnings == [
+        "movie 2 'Copper Falcon Returns' (2010) was removed from the database during the "
+        "run, so it was not linked"
+    ]
+    links = title_links(session_factory)
+    assert 2 not in links
+    assert links[1] == ("Copper Falcon (2008 film)", WikiMatch.WIKIDATA)
+    assert chunks_of(session_factory, "Copper Falcon Returns") == []
+
+
+def test_chunk_removed_while_embedding_is_skipped(
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_titles(session_factory, SAMPLE_TITLES)
+    run(session_factory, sample_wiki())
+
+    class RemovesAChunkWhileEmbedding(FakeEmbedder):
+        """Deletes one chunk of its first batch, as a `wiki` run in another terminal
+        might while Ollama is working on that batch."""
+
+        def embed_documents(self, texts: Any) -> list[list[float]]:
+            if not self.calls:
+                with session_factory.begin() as s:
+                    first_id = s.scalars(select(WikiChunk.id).order_by(WikiChunk.id)).first()
+                    s.execute(delete(WikiChunk).where(WikiChunk.id == first_id))
+            return super().embed_documents(texts)
+
+    assert embed(session_factory, RemovesAChunkWhileEmbedding()) == 9
+    with session_factory() as s:
+        models = list(s.scalars(select(WikiChunk.embedding_model)))
+    assert models == ["fake-embed"] * 9
 
 
 def test_run_without_titles_does_nothing(session_factory: sessionmaker[Session]) -> None:

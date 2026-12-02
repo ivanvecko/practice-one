@@ -177,6 +177,43 @@ def test_override_naming_disambiguation_page_is_unmatched() -> None:
     assert isinstance(result, Unmatched) and "disambiguation" in result.reason
 
 
+def test_override_redirecting_into_a_section_is_unmatched_with_reason() -> None:
+    fake = sample_wiki()
+    fake.redirects["Night Market heist"] = "Night Market (heist film)#Synopsis"
+    overrides: dict[TitleKey, str | None] = {NIGHT_MARKET.key: "Night Market heist"}
+    result = matcher_for(fake, overrides).match(NIGHT_MARKET)
+    assert result == Unmatched(
+        "override article 'Night Market heist' only redirects to the section 'Synopsis' "
+        "of 'Night Market (heist film)'"
+    )
+
+
+def test_wikidata_link_into_a_section_of_another_article_is_not_used() -> None:
+    # An announced film whose Wikidata link leads to a section of another article (the
+    # "Avengers: Secret Wars" case) must not get that article's text as its own.
+    copper_falcon_3 = TitleInfo(
+        7, TitleKey(TitleKind.MOVIE, 7), "Copper Falcon 3", None, 2014, "tt9000007"
+    )
+    fake = sample_wiki()
+    fake.imdb_items["tt9000007"] = ["Q907"]
+    fake.sitelinks["Q907"] = "Copper Falcon 3"
+    fake.redirects["Copper Falcon 3"] = "Copper Falcon (2008 film)#Sequels"
+    fake.search_results["Copper Falcon 3 2014 film"] = ["Copper Falcon (2008 film)"]
+    result = matcher_for(fake, {}).match(copper_falcon_3)
+    assert result == Unmatched(
+        "search found no acceptable article (top hits: 'Copper Falcon (2008 film)')"
+    )
+
+
+def test_wikidata_show_season_redirecting_into_series_section_uses_series_article() -> None:
+    # "<series> season 2" often redirects to the series article's "Season 2" section. The
+    # season then shares the series article, as when the season page doesn't exist.
+    fake = sample_wiki()
+    fake.redirects["Quiet Town season 2"] = "Quiet Town (TV series)#Season 2"
+    result = matcher_for(fake, {}).match(QUIET_TOWN_S2)
+    assert article_title(result) == (WikiMatch.WIKIDATA, "Quiet Town (TV series)")
+
+
 def test_wikidata_match_via_imdb_id() -> None:
     result = matcher_for(sample_wiki(), {}).match(COPPER_FALCON)
     assert article_title(result) == (WikiMatch.WIKIDATA, "Copper Falcon (2008 film)")

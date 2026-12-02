@@ -11,9 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import NamedTuple
 
-from sqlalchemy import delete, exists, insert, or_, select, update
+from sqlalchemy import delete, exists, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from mcu_guide.db.models import Title, WikiArticle, WikiChunk, WikiMatch
 from mcu_guide.importer.records import TitleKey
@@ -150,8 +150,14 @@ def sync_chunks(session: Session, article_id: int, drafts: Sequence[ChunkDraft])
     return ChunkSync(kept=len(new_positions), added=len(new_rows), removed=len(removed_ids))
 
 
-def link_titles(session: Session, links: Mapping[int, TitleLink | None]) -> None:
-    """Sets each title's article and match method; None clears both."""
+def link_titles(session: Session, links: Mapping[int, TitleLink | None]) -> list[int]:
+    """Sets each title's article and match method; None clears both.
+
+    Returns the ids of titles that no longer exist, which are skipped. A title can
+    disappear while `mcu-guide wiki` is fetching, if `make import` runs at the same time.
+    Updating it anyway would fail the whole transaction.
+    """
+    existing = _existing_ids(session, Title.id, list(links))
     rows = [
         {
             "id": title_id,
@@ -159,9 +165,11 @@ def link_titles(session: Session, links: Mapping[int, TitleLink | None]) -> None
             "wiki_match": link.method if link is not None else None,
         }
         for title_id, link in links.items()
+        if title_id in existing
     ]
     if rows:
         session.execute(update(Title), rows)
+    return sorted(set(links) - existing)
 
 
 def delete_orphan_articles(session: Session) -> int:
@@ -195,11 +203,40 @@ def chunks_needing_embedding(session: Session, model: str, limit: int) -> list[P
     return [PendingChunk(row.id, row.title, row.section, row.text) for row in rows]
 
 
-def save_embeddings(session: Session, model: str, vectors: Mapping[int, list[float]]) -> None:
-    """Stores each chunk's vector (by chunk id) together with the model that made it."""
+def stored_vector_size(session: Session, model: str) -> int | None:
+    """How many numbers the vectors already stored for `model` have, or None if there are
+    none yet. (`vector_dims` is a pgvector SQL function.)"""
+    size: int | None = session.scalar(
+        select(func.vector_dims(WikiChunk.embedding))
+        .where(WikiChunk.embedding_model == model)
+        .limit(1)
+    )
+    return size
+
+
+def save_embeddings(session: Session, model: str, vectors: Mapping[int, list[float]]) -> int:
+    """Stores each chunk's vector (by chunk id) together with the model that made it.
+
+    Returns how many were stored. A chunk that a `wiki` run deleted in the meantime (its
+    text changed) is skipped, instead of failing the whole batch.
+    """
+    existing = _existing_ids(session, WikiChunk.id, list(vectors))
     rows = [
         {"id": chunk_id, "embedding": vector, "embedding_model": model}
         for chunk_id, vector in vectors.items()
+        if chunk_id in existing
     ]
     if rows:
         session.execute(update(WikiChunk), rows)
+    return len(rows)
+
+
+def _existing_ids(
+    session: Session, id_column: InstrumentedAttribute[int], ids: Sequence[int]
+) -> set[int]:
+    """Which of `ids` still exist.
+
+    `FOR UPDATE` locks those rows until the transaction ends, so no other run can delete
+    one of them between this check and our UPDATE.
+    """
+    return set(session.scalars(select(id_column).where(id_column.in_(ids)).with_for_update()))

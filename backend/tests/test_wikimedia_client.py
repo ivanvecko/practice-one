@@ -67,6 +67,16 @@ def test_article_follows_redirects_and_returns_revision_and_url() -> None:
     assert article.url == "https://wikipedia.test/wiki/Copper_Falcon_(2008_film)"
     assert "== Plot ==" in article.extract
     assert not article.is_disambiguation
+    assert article.redirect_section is None  # a redirect to the whole article
+
+
+def test_article_reports_a_redirect_into_a_section() -> None:
+    # Like "Avengers: Secret Wars", which leads to a section of the Phase Six article.
+    fake = sample_wiki()
+    fake.redirects["Copper Falcon 3"] = "Copper Falcon (2008 film)#Sequels"
+    article = wiki_client_for(fake).article("Copper Falcon 3")
+    assert article is not None
+    assert (article.title, article.redirect_section) == ("Copper Falcon (2008 film)", "Sequels")
 
 
 def test_article_returns_none_when_missing() -> None:
