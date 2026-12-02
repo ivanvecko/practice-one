@@ -19,10 +19,14 @@ from mcu_guide.agent.events import (
     event_payload,
 )
 from mcu_guide.agent.loop import (
+    ANSWER_NOW,
+    CUT_OFF_NOTE,
     EMPTY_ANSWER,
+    FULL_CONTEXT_NOTE,
     INCOMPLETE_NOTE,
-    LIMIT_INSTRUCTION,
+    MAX_CALLS_PER_ROUND,
     MAX_TOOL_ROUNDS,
+    ToolRunner,
     run_turn,
     trim_history,
 )
@@ -60,11 +64,31 @@ class ScriptedTools:
         return ToolResult(json.dumps({"error": message}), f"error: {message}", ok=False)
 
 
+@dataclass
+class SizedTools:
+    """Real tool definitions, and for every call a result of exactly `size` characters
+    with a source of its own."""
+
+    size: int
+    calls: list[str] = field(default_factory=list)
+
+    @property
+    def definitions(self) -> Sequence[Mapping[str, Any]]:
+        return TOOL_DEFINITIONS
+
+    def run(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
+        self.calls.append(name)
+        number = len(self.calls)
+        content = '{"text":"' + "x" * (self.size - 11) + '"}'
+        assert len(content) == self.size
+        return ToolResult(content, f"passage {number}", (Source(f"wiki:{number}", "Passage"),))
+
+
 def turn(
     model: FakeChatModel,
     question: str = "Q",
     history: Sequence[ChatMessage] = (),
-    tools: ScriptedTools | Toolbox | None = None,
+    tools: ToolRunner | None = None,
 ) -> list[AgentEvent]:
     return list(run_turn(model, tools or ScriptedTools(), history, question, TODAY))
 
@@ -151,9 +175,28 @@ def test_round_cap_forces_an_answer_and_marks_it_incomplete() -> None:  # Review
     result = done(turn(model))
     assert result.incomplete and result.tool_rounds == MAX_TOOL_ROUNDS == 6
     assert result.answer == "Partial answer.\n\n" + INCOMPLETE_NOTE
-    assert all(call.tool_names for call in model.calls[:6])
-    assert model.calls[6].tool_names == []
-    assert model.calls[6].messages[-1] == ChatMessage("user", LIMIT_INSTRUCTION)
+    assert len(model.calls) == 7
+    # The note repeats the question: after thousands of tokens of results, qwen3:8b
+    # otherwise often answered an earlier question from the history instead (3 of 4 runs).
+    assert json.loads(model.calls[6].messages[-1].content) == {"note": ANSWER_NOW, "question": "Q"}
+
+
+def test_round_cap_only_adds_to_the_end_of_the_prompt() -> None:  # Review Focus 3
+    # Ollama reuses its cache for the part of a prompt it has already read. A new user
+    # message (qwen3's /no_think moves to the last one) or leaving out the tool definitions
+    # changes the prompt early on, and the last call then re-reads all of it: 45 s for a
+    # 9,000-token turn on an M1 Pro, instead of under a second.
+    model = FakeChatModel(
+        [call_tool("search", query="x")] * MAX_TOOL_ROUNDS + [FakeReply("Partial answer.")]
+    )
+    turn(model)
+    last_round, final = model.calls[5], model.calls[6]
+    assert final.tool_names == last_round.tool_names
+    assert final.messages[: len(last_round.messages)] == last_round.messages
+    added = final.messages[len(last_round.messages) :]
+    assert [message.role for message in added] == ["assistant", "tool", "tool"]
+    assert added[-1].tool_name == "search"
+    assert json.loads(added[-1].content) == {"note": ANSWER_NOW, "question": "Q"}
 
 
 def test_tool_calls_after_the_cap_are_ignored() -> None:  # Review Focus 3
@@ -162,6 +205,106 @@ def test_tool_calls_after_the_cap_are_ignored() -> None:  # Review Focus 3
     result = done(turn(model, tools=tools))
     assert len(tools.calls) == MAX_TOOL_ROUNDS
     assert result.answer == EMPTY_ANSWER + "\n\n" + INCOMPLETE_NOTE
+
+
+# --- The context budget ------------------------------------------------------------------
+# A prompt longer than the model's context isn't refused: Ollama silently drops the oldest
+# messages, the question first, and the model answers something else. So the loop keeps
+# every turn inside the context, with room left for the answer.
+# With a 4,000-token context the results may fill the prompt up to 4,000 - 1,024 = 2,976
+# tokens, less about 40 for the closing note. A result of 3,000 characters counts as 1,000
+# tokens (3 characters a token).
+
+
+def test_a_result_that_would_overflow_the_context_is_left_out() -> None:
+    plot = ToolCall("search_plots", {"question": "q"})
+    model = FakeChatModel(
+        [FakeReply(tool_calls=(plot, plot, plot)), FakeReply("Partial answer.")],
+        context_tokens=4_000,
+    )
+    tools = SizedTools(size=3_000)
+    events = turn(model, tools=tools)
+    # The first call read 100 tokens (the fake's count): 100 + 1,000 + 1,000 fit, and the
+    # third 1,000 doesn't.
+    assert [(step.ok, step.summary.startswith("error: Left out")) for step in steps(events)] == [
+        (True, False),
+        (True, False),
+        (False, True),
+    ]
+    sent = model.calls[1].messages
+    assert json.loads(sent[-2].content)["error"].startswith("Left out: no room left")
+    assert json.loads(sent[-1].content) == {"note": ANSWER_NOW, "question": "Q"}
+    result = done(events)
+    assert result.sources == (Source("wiki:1", "Passage"), Source("wiki:2", "Passage"))
+    assert result.incomplete
+    assert result.answer == "Partial answer.\n\n" + FULL_CONTEXT_NOTE
+
+
+def test_the_budget_starts_from_the_prompt_size_the_model_reports() -> None:
+    # The model read 2,500 tokens, so even one 1,000-token result doesn't fit. After that
+    # no more tools run, even if the model asks for them.
+    model = FakeChatModel(
+        [
+            FakeReply(
+                tool_calls=(ToolCall("search_plots", {"question": "q"}),), prompt_tokens=2_500
+            ),
+            call_tool("search", query="x"),
+        ],
+        context_tokens=4_000,
+    )
+    tools = SizedTools(size=3_000)
+    result = done(turn(model, tools=tools))
+    assert tools.calls == ["search_plots"]
+    assert len(model.calls) == 2
+    assert result.incomplete and result.sources == ()
+    assert result.answer == EMPTY_ANSWER + "\n\n" + FULL_CONTEXT_NOTE
+
+
+def test_the_budget_keeps_room_for_the_whole_reply() -> None:
+    # A model that may write 2,000 tokens (for example with thinking on) leaves only
+    # 2,000 of its 4,000 for the prompt: 100 + 1,000 fits, a second 1,000 doesn't.
+    plot = ToolCall("search_plots", {"question": "q"})
+    model = FakeChatModel(
+        [FakeReply(tool_calls=(plot, plot)), FakeReply("Partial answer.")],
+        context_tokens=4_000,
+        reply_tokens=2_000,
+    )
+    events = turn(model, tools=SizedTools(size=3_000))
+    assert [step.ok for step in steps(events)] == [True, False]
+    assert done(events).answer == "Partial answer.\n\n" + FULL_CONTEXT_NOTE
+
+
+def test_the_budget_keeps_room_to_repeat_the_question() -> None:
+    # The closing note repeats the question, so a long question leaves less room for
+    # results: this one takes about 1,000 tokens, so 100 + 1,000 fits and a second 1,000
+    # doesn't.
+    plot = ToolCall("search_plots", {"question": "q"})
+    model = FakeChatModel(
+        [FakeReply(tool_calls=(plot, plot)), FakeReply("Partial answer.")], context_tokens=4_000
+    )
+    events = turn(model, question="x" * 3_000, tools=SizedTools(size=3_000))
+    assert [step.ok for step in steps(events)] == [True, False]
+
+
+def test_at_most_four_calls_run_in_one_round() -> None:
+    tools = ScriptedTools()
+    model = FakeChatModel(
+        [FakeReply(tool_calls=(ToolCall("search", {"query": "x"}),) * 5), FakeReply("Done.")]
+    )
+    events = turn(model, tools=tools)
+    assert len(tools.calls) == MAX_CALLS_PER_ROUND == 4
+    fifth = steps(events)[4]
+    assert not fifth.ok and fifth.summary.startswith("error: Not run: at most 4 tool calls")
+    assert done(events).answer == "Done."
+
+
+def test_an_answer_cut_off_at_the_length_limit_says_so() -> None:
+    model = FakeChatModel([FakeReply("Thor ends with Loki", cut_off=True)])
+    events = turn(model)
+    result = done(events)
+    assert result.answer == "Thor ends with Loki\n\n" + CUT_OFF_NOTE
+    assert answer_text(events) == result.answer  # the note is streamed too
+    assert result.incomplete
 
 
 def test_empty_answer_gets_fallback_text() -> None:  # Review Focus 4
@@ -255,7 +398,7 @@ def test_events_serialize_to_json() -> None:
 
 
 def test_turn_end_to_end_with_real_tools(catalog_session: Session) -> None:
-    toolbox = Toolbox(catalog_session, FakeEmbedder(dimensions=3))
+    toolbox = Toolbox(catalog_session, FakeEmbedder(dimensions=3), TODAY)
     model = FakeChatModel(
         [
             call_tool("search", query="Copper Falcon Returns"),

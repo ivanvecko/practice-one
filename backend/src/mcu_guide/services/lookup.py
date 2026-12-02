@@ -2,6 +2,8 @@
 
 - `search_names` is typo-tolerant. It uses Postgres trigram similarity (pg_trgm, migration
   0003), which compares texts by their runs of three letters.
+- An actor named in `played_by` without a `people` record is found through the characters
+  they played, both by `search_names` and by `resolve_character_or_actor`.
 - `resolve_title` and `resolve_character_or_actor` turn what the agent passes to a tool
   (a ref, or an exact name) into exactly one record. They never guess: an ambiguous name
   raises `QueryError` with the candidates, so the agent can pick one and call again.
@@ -26,6 +28,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from mcu_guide.db.models import Character, Person, Title, TitleKind
+from mcu_guide.importer.records import split_played_by
 from mcu_guide.services.refs import ActorRef, CharacterRef, TitleRef, format_ref, parse_ref
 from mcu_guide.services.summaries import ActorSummary, CharacterSummary, Summary, TitleSummary
 
@@ -81,6 +84,7 @@ def search_names(
         matches += _search_characters(session, query)
     if EntityType.ACTOR in types:
         matches += _search_people(session, query)
+        matches += _search_unlisted_actors(session, query)
     matches.sort(key=lambda m: (-m.score, -m.similarity, not _is_mcu(m.item), m.item.label))
     return matches[:limit]
 
@@ -115,10 +119,14 @@ def resolve_title(session: Session, text: str) -> TitleSummary:
     statement = select(Title).where(func.lower(Title.title) == name.lower())
     if season is not None:
         statement = statement.where(Title.season == season)
+    # MCU titles first, like characters below: when the agent has to pick one, the first
+    # candidate is the one the prompt tells it to prefer.
     exact = [
         TitleSummary.from_row(title)
         for title in session.scalars(
-            statement.order_by(Title.release_date.nulls_last(), Title.season, Title.id)
+            statement.order_by(
+                Title.is_mcu.desc(), Title.release_date.nulls_last(), Title.season, Title.id
+            )
         )
     ]
     # A whole label also gives the year and continuity: keep the title it describes.
@@ -164,6 +172,12 @@ def resolve_character_or_actor(session: Session, text: str) -> CharacterSummary 
         *(CharacterSummary.from_row(character) for character in characters),
         *(ActorSummary.from_row(person) for person in people),
     ]
+    if not exact and (played := _characters_played_by(session, name)):
+        # An actor without a record of their own: their characters are the way in.
+        raise QueryError(
+            f"'{name}' has no actor record, but is named as an actor of: "
+            f"{_candidates(played)}. Call again with one of these character refs."
+        )
     return _exactly_one(
         name,
         "characters or actors",
@@ -260,6 +274,54 @@ def _search_people(session: Session, query: str) -> list[NameMatch]:
         ).where(score >= MIN_SCORE)
     )
     return [NameMatch(ActorSummary.from_row(row.Person), row.score, row.similarity) for row in rows]
+
+
+# Some actors named in a character's `played_by` have no `people` record (58 on the real
+# data, Idris Elba and Michael Rooker among them). The characters they played are the
+# only records that know them, so those characters stand in for them.
+
+
+def _search_unlisted_actors(session: Session, query: str) -> list[NameMatch]:
+    """Characters whose `played_by` names an actor like `query` who has no `people`
+    record. One match per character, scored by its best-matching actor."""
+    # One row per character and actor name, as `split_played_by` splits them.
+    actor_name = func.trim(func.string_to_table(Character.played_by_raw, ","))
+    named = select(Character.id.label("character_id"), actor_name.label("actor")).subquery()
+    has_record = select(Person.id).where(func.lower(Person.name) == func.lower(named.c.actor))
+    unlisted = select(named).where(named.c.actor != "", ~has_record.exists()).subquery()
+
+    score = _score(unlisted.c.actor, query)
+    rows = session.execute(
+        select(
+            Character,
+            score.label("score"),
+            _similarity(unlisted.c.actor, query).label("similarity"),
+        )
+        .join(unlisted, unlisted.c.character_id == Character.id)
+        .where(score >= MIN_SCORE)
+    )
+    best: dict[int, NameMatch] = {}
+    for row in rows:
+        match = NameMatch(CharacterSummary.from_row(row.Character), row.score, row.similarity)
+        kept = best.get(row.Character.id)
+        if kept is None or (match.score, match.similarity) > (kept.score, kept.similarity):
+            best[row.Character.id] = match
+    return list(best.values())
+
+
+def _characters_played_by(session: Session, name: str) -> list[CharacterSummary]:
+    """The characters whose `played_by` names exactly `name` (any case), MCU first."""
+    characters = session.scalars(
+        select(Character)
+        .where(Character.played_by_raw.icontains(name, autoescape=True))
+        .order_by(Character.is_mcu.desc(), Character.name, Character.id)
+    )
+    wanted = name.casefold()
+    return [
+        CharacterSummary.from_row(character)
+        for character in characters
+        if any(actor.casefold() == wanted for actor in split_played_by(character.played_by_raw))
+    ]
 
 
 def _is_mcu(item: Summary) -> bool:

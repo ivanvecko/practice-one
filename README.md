@@ -110,6 +110,11 @@ guide> Avengers: Secret Wars was directed by Joe Russo and Anthony Russo.
   not She-Hulk.
 - The last line says how many rounds of tool calls the answer took (at most 6), how long it
   took, and how many tokens of context the model read in its last step.
+- When 6 rounds aren't enough, or the tool results would no longer fit in the model's
+  context (`CHAT_NUM_CTX`), the agent stops looking things up, answers with what it has,
+  and says the answer may be incomplete.
+- An answer stops at 1,024 tokens, about 750 words. A longer one ends with a note that it
+  was cut off.
 - `/new` starts a new conversation, and `/quit` or Ctrl-D leaves. Ctrl-C stops the current
   answer. The model sees the last 6 questions and answers, so a follow-up such as "and who
   directed it?" works.
@@ -124,10 +129,11 @@ unloads it after 5 idle minutes.
 Settings in `.env` (see `.env.example`):
 
 - `CHAT_MODEL`: the Ollama model, `qwen3:8b` by default. It has to support tool calls.
-- `CHAT_NUM_CTX`: the context window in tokens, 12288 by default. A bigger one fits longer
-  conversations but needs more memory.
+- `CHAT_NUM_CTX`: the context window in tokens, 12288 by default. A bigger one fits more
+  tool results in one answer but needs more memory.
 - `CHAT_THINK`: qwen3's thinking mode, `false` by default. It's slower, and lookups don't
-  need it.
+  need it. It also keeps 2,048 more tokens of the context free for the thinking, so fewer
+  tool results fit.
 
 Everything runs on this Mac. During a chat nothing goes over the network except to the
 local Ollama.

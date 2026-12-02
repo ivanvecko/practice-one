@@ -1,6 +1,7 @@
 """The agent's six tools, run against the invented catalog (no Ollama)."""
 
 import json
+from datetime import date
 from typing import Any
 
 import pytest
@@ -12,12 +13,19 @@ from tests.fakes.catalog import FALCON_ARTICLE_URL
 from tests.fakes.embedder import FakeEmbedder
 
 QUESTION = "How does Mira escape?"
+# Every dated title in the catalog is out by then; only the undated one isn't.
+TODAY = date(2026, 12, 2)
 
 
 @pytest.fixture
 def toolbox(catalog_session: Session) -> Toolbox:
     embedder = FakeEmbedder(dimensions=3, query_vectors={QUESTION: [0.0, 1.0, 0.0]})
-    return Toolbox(catalog_session, embedder)
+    return Toolbox(catalog_session, embedder, TODAY)
+
+
+def toolbox_on(session: Session, today: date) -> Toolbox:
+    """A toolbox for which `today` is the given day."""
+    return Toolbox(session, FakeEmbedder(dimensions=3), today)
 
 
 def run(toolbox: Toolbox, name: str, **arguments: Any) -> Any:
@@ -125,6 +133,19 @@ def test_search_names_only_its_best_matches_as_sources(toolbox: Toolbox) -> None
     )
 
 
+def test_search_names_a_typo_match_but_not_a_different_name_as_a_source(toolbox: Toolbox) -> None:
+    # "Rowan Pyke" is a typo of "Rowan Pike" (score 0.64): the answer is about her.
+    typo = toolbox.run("search", {"query": "Rowan Pyke", "kind": "actor"})
+    assert typo.sources == (Source("actor:1", "Rowan Pike (actor)"),)
+    # "Ellis Stone" is someone else who isn't in the data. "Ellis Thorne" (score 0.50) is
+    # still offered as a candidate, but an answer about Ellis Stone isn't based on her.
+    other = toolbox.run("search", {"query": "Ellis Stone", "kind": "actor"})
+    assert json.loads(other.content)["matches"] == [
+        {"ref": "actor:2", "label": "Ellis Thorne (actor)"}
+    ]
+    assert other.sources == ()
+
+
 def test_search_without_matches_says_so(toolbox: Toolbox) -> None:
     result = toolbox.run("search", {"query": "zebra"})
     assert (json.loads(result.content), result.summary) == ({"matches": []}, "no matches")
@@ -204,13 +225,24 @@ def test_get_appearances_for_a_character_with_recast_note(toolbox: Toolbox) -> N
         "recast": True,
     }
     assert data["titles"] == [
-        {"ref": "title:movie:1", "label": "Copper Falcon (2008 movie, MCU)", "role": "main"},
+        {
+            "ref": "title:movie:1",
+            "label": "Copper Falcon (2008 movie, MCU)",
+            "role": "main",
+            "release_date": "2008-05-02",
+        },
         {
             "ref": "title:movie:2",
             "label": "Copper Falcon Returns (2010 movie, MCU)",
             "role": "main",
+            "release_date": "2010-05-07",
         },
-        {"ref": "title:show:1", "label": "Quiet Town season 1 (2021 show, MCU)", "role": "cameo"},
+        {
+            "ref": "title:show:1",
+            "label": "Quiet Town season 1 (2021 show, MCU)",
+            "role": "cameo",
+            "release_date": "2021-01-15",
+        },
     ]
     assert data["note"].startswith("Several actors played this character")
     assert result.summary == "Mira Vale, alias Copper Falcon (MCU character): 3 titles"
@@ -248,7 +280,7 @@ def test_get_watch_order_story_with_not_placed(toolbox: Toolbox) -> None:
         "label": "Copper Falcon Returns (2010 movie, MCU)",
     }
     assert data["not_placed"] == [
-        {"ref": "title:movie:4", "label": "Night Market (undated movie, MCU)"}
+        {"ref": "title:movie:4", "label": "Night Market (undated movie, MCU)", "upcoming": True}
     ]
     assert result.summary == "MCU in story order: titles 1–4 of 4"
     assert result.sources == (Source("continuity:MCU", "MCU titles in story order"),)
@@ -257,6 +289,54 @@ def test_get_watch_order_story_with_not_placed(toolbox: Toolbox) -> None:
 def test_get_watch_order_after_a_title_and_in_release_order(toolbox: Toolbox) -> None:
     data = run(toolbox, "get_watch_order", continuity="mcu", after="Copper Falcon Returns")
     assert [t["n"] for t in data["titles"]] == [3, 4, 5] and "not_placed" not in data
+
+
+def test_get_appearances_gives_release_dates_and_marks_titles_not_out_yet(
+    catalog_session: Session,
+) -> None:
+    # On 2022-01-01, season 2 (2023-10-06) is still to come. A year alone in the label
+    # can't tell the model that when the release is later in the current year.
+    data = run(toolbox_on(catalog_session, date(2022, 1, 1)), "get_appearances", who="character:3")
+    assert data["titles"] == [
+        {
+            "ref": "title:show:1",
+            "label": "Quiet Town season 1 (2021 show, MCU)",
+            "role": "supporting",
+            "release_date": "2021-01-15",
+        },
+        {
+            "ref": "title:show:2",
+            "label": "Quiet Town season 2 (2023 show, MCU)",
+            "role": "main",
+            "release_date": "2023-10-06",
+            "upcoming": True,
+        },
+    ]
+
+
+def test_get_watch_order_marks_titles_not_out_yet(catalog_session: Session) -> None:
+    # Undated titles are announced ones (MCUAPI dates every released title), so they
+    # haven't come out either.
+    toolbox = toolbox_on(catalog_session, date(2022, 1, 1))
+    release = run(toolbox, "get_watch_order", order="release")
+    assert [(t["n"], t.get("upcoming")) for t in release["titles"]] == [
+        (1, None),
+        (2, None),
+        (3, None),
+        (4, True),  # Quiet Town season 2, 2023-10-06
+        (5, True),  # Night Market, undated
+    ]
+    story = run(toolbox, "get_watch_order", order="story")
+    assert story["not_placed"] == [
+        {"ref": "title:movie:4", "label": "Night Market (undated movie, MCU)", "upcoming": True}
+    ]
+
+
+def test_get_title_marks_a_title_not_out_yet(catalog_session: Session) -> None:
+    toolbox = toolbox_on(catalog_session, date(2023, 10, 5))
+    assert run(toolbox, "get_title", title="title:show:2")["upcoming"] is True
+    on_the_day = toolbox_on(catalog_session, date(2023, 10, 6))
+    assert "upcoming" not in run(on_the_day, "get_title", title="title:show:2")
 
 
 def test_get_watch_order_unknown_continuity_lists_known_ones(toolbox: Toolbox) -> None:
@@ -291,7 +371,7 @@ def test_search_plots_names_titles_without_plot_text(toolbox: Toolbox) -> None:
 def test_search_plots_when_nothing_is_embedded_says_run_make_embed(
     catalog_session: Session,
 ) -> None:
-    toolbox = Toolbox(catalog_session, FakeEmbedder(model="unused-embed", dimensions=3))
+    toolbox = Toolbox(catalog_session, FakeEmbedder(model="unused-embed", dimensions=3), TODAY)
     result = toolbox.run("search_plots", {"question": QUESTION})
     assert not result.ok
     assert (
@@ -301,7 +381,7 @@ def test_search_plots_when_nothing_is_embedded_says_run_make_embed(
 
 
 def test_embedder_failure_is_an_error_result(catalog_session: Session) -> None:
-    toolbox = Toolbox(catalog_session, FakeEmbedder(dimensions=3, fail=True))
+    toolbox = Toolbox(catalog_session, FakeEmbedder(dimensions=3, fail=True), TODAY)
     result = toolbox.run("search_plots", {"question": QUESTION})
     assert not result.ok and "Ollama is not reachable" in result.content
 

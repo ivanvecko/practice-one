@@ -9,6 +9,8 @@ import ollama
 import pytest
 
 from mcu_guide.agent.model import (
+    MAX_ANSWER_TOKENS,
+    MAX_THINKING_TOKENS,
     ChatMessage,
     ChatModelError,
     ModelChunk,
@@ -36,9 +38,9 @@ def ndjson(*parts: dict[str, Any]) -> httpx.Response:
     return httpx.Response(200, text=lines, headers={"content-type": "application/x-ndjson"})
 
 
-def make_model(handler: Handler) -> OllamaChatModel:
+def make_model(handler: Handler, think: bool = False) -> OllamaChatModel:
     client = ollama.Client(host="http://ollama.test", transport=httpx.MockTransport(handler))
-    return OllamaChatModel(client, "qwen3:8b", num_ctx=12288, think=False)
+    return OllamaChatModel(client, "qwen3:8b", num_ctx=12288, think=think)
 
 
 def stream(handler: Handler, messages: list[ChatMessage] | None = None) -> list[ModelChunk]:
@@ -65,7 +67,7 @@ def test_to_ollama_message_has_role_content_and_only_the_fields_in_use() -> None
     }
 
 
-def test_stream_chat_sends_model_messages_tools_think_and_num_ctx() -> None:
+def test_stream_chat_sends_model_messages_tools_think_and_options() -> None:
     bodies: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -76,7 +78,8 @@ def test_stream_chat_sends_model_messages_tools_think_and_num_ctx() -> None:
     list(model.stream_chat(HISTORY, TOOL_DEFINITIONS))
     [body] = bodies
     assert (body["model"], body["stream"], body["think"]) == ("qwen3:8b", True, False)
-    assert body["options"] == {"num_ctx": 12288}
+    # num_predict: a reply stops at MAX_ANSWER_TOKENS, so it can't write past the context.
+    assert body["options"] == {"num_ctx": 12288, "num_predict": MAX_ANSWER_TOKENS}
     # The library leaves empty values out, so the tool-call turn goes without "content";
     # Ollama reads a missing content as "".
     assert body["messages"][2] == {
@@ -93,6 +96,20 @@ def test_stream_chat_sends_model_messages_tools_think_and_num_ctx() -> None:
     # The library re-parses tool definitions before sending; ours must arrive unchanged.
     assert body["tools"] == TOOL_DEFINITIONS
     assert model.name == "qwen3:8b"
+
+
+def test_with_thinking_on_a_reply_may_also_hold_the_thinking() -> None:
+    limits: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        limits.append(json.loads(request.content)["options"]["num_predict"])
+        return ndjson(DONE)
+
+    for think in (False, True):
+        model = make_model(handler, think=think)
+        list(model.stream_chat(HISTORY, []))
+        assert model.reply_tokens == limits[-1]  # the loop keeps room for what is sent
+    assert limits == [MAX_ANSWER_TOKENS, MAX_ANSWER_TOKENS + MAX_THINKING_TOKENS]
 
 
 def test_stream_chat_yields_text_tool_calls_and_token_counts() -> None:
@@ -113,6 +130,16 @@ def test_stream_chat_yields_text_tool_calls_and_token_counts() -> None:
     ]
     assert (chunks[0].prompt_tokens, chunks[0].output_tokens) == (None, None)
     assert (chunks[-1].prompt_tokens, chunks[-1].output_tokens) == (812, 40)
+
+
+def test_stream_chat_reports_a_reply_cut_off_at_the_length_limit() -> None:
+    # Ollama ends a reply that reached num_predict with done_reason "length", and one the
+    # model finished itself with "stop" (both seen from the real Ollama).
+    def ended_by(reason: str) -> list[ModelChunk]:
+        return stream(lambda request: ndjson({**DONE, "done_reason": reason}))
+
+    assert [chunk.cut_off for chunk in ended_by("length")] == [True]
+    assert [chunk.cut_off for chunk in ended_by("stop")] == [False]
 
 
 # --- Failures (Review Focus 5) ---------------------------------------------------------

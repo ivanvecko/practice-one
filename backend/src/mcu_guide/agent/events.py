@@ -42,7 +42,9 @@ class TurnDone:
 
     answer: str  # all the answer's text
     sources: tuple[Source, ...]  # every source the tools returned, without repeats
-    incomplete: bool  # the turn hit the tool-round cap
+    # The answer may miss something: it stopped looking things up early (the round cap, or
+    # a full context), or the answer was cut off at its length limit.
+    incomplete: bool
     tool_rounds: int
     tool_calls: int
     prompt_tokens: int | None  # how much context the last model call used

@@ -14,6 +14,14 @@ import ollama
 
 Role = Literal["system", "user", "assistant", "tool"]
 
+# The longest reply the model may write, in tokens: about 750 words. The loop keeps this
+# much of the context free for it. Without a limit, a model that starts repeating itself
+# writes past the context, and Ollama then drops the start of the prompt to make room.
+MAX_ANSWER_TOKENS = 1_024
+# With thinking on, the thinking counts toward the same limit, so it gets room of its own.
+# qwen3:8b thought for 191 to 1,352 tokens before its first tool call (measured).
+MAX_THINKING_TOKENS = 2_048
+
 
 @dataclass(frozen=True)
 class ToolCall:
@@ -33,12 +41,14 @@ class ChatMessage:
 
 @dataclass(frozen=True)
 class ModelChunk:
-    """One piece of a streamed reply. The token counts are set on the last piece only."""
+    """One piece of a streamed reply. The token counts and `cut_off` are set on the last
+    piece only."""
 
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
     prompt_tokens: int | None = None  # how many tokens the model read
     output_tokens: int | None = None  # how many tokens it wrote
+    cut_off: bool = False  # the reply stopped at its length limit, not where the model ended it
 
 
 class ChatModelError(Exception):
@@ -48,6 +58,16 @@ class ChatModelError(Exception):
 class ChatModel(Protocol):
     @property
     def name(self) -> str: ...
+
+    @property
+    def context_tokens(self) -> int:
+        """How many tokens the model reads at once: the prompt and its answer together."""
+        ...
+
+    @property
+    def reply_tokens(self) -> int:
+        """The most tokens one reply may take, thinking included."""
+        ...
 
     def stream_chat(
         self, messages: Sequence[ChatMessage], tools: Sequence[Mapping[str, Any]]
@@ -82,6 +102,14 @@ class OllamaChatModel:
     def name(self) -> str:
         return self._model
 
+    @property
+    def context_tokens(self) -> int:
+        return self._num_ctx
+
+    @property
+    def reply_tokens(self) -> int:
+        return MAX_ANSWER_TOKENS + (MAX_THINKING_TOKENS if self._think else 0)
+
     def stream_chat(
         self, messages: Sequence[ChatMessage], tools: Sequence[Mapping[str, Any]]
     ) -> Iterator[ModelChunk]:
@@ -92,7 +120,7 @@ class OllamaChatModel:
                 tools=list(tools),
                 stream=True,
                 think=self._think,
-                options={"num_ctx": self._num_ctx},
+                options={"num_ctx": self._num_ctx, "num_predict": self.reply_tokens},
             )
             for part in parts:
                 yield _chunk(part)
@@ -132,6 +160,7 @@ def _chunk(part: ollama.ChatResponse) -> ModelChunk:
         tool_calls=calls,
         prompt_tokens=part.prompt_eval_count if part.done else None,
         output_tokens=part.eval_count if part.done else None,
+        cut_off=part.done is True and part.done_reason == "length",
     )
 
 

@@ -52,7 +52,7 @@ from mcu_guide.services.lookup import (
 )
 from mcu_guide.services.plots import embedded_chunk_count, search_plots, titles_without_article
 from mcu_guide.services.refs import ChunkRef, continuity_ref, format_ref
-from mcu_guide.services.summaries import ActorSummary, CharacterSummary, Summary
+from mcu_guide.services.summaries import ActorSummary, CharacterSummary, Summary, TitleSummary
 from mcu_guide.services.titles import (
     WatchOrder,
     find_continuity,
@@ -65,6 +65,12 @@ from mcu_guide.services.titles import (
 CAST_LIMIT = 50
 # The most titles one get_appearances result lists per character (the most now is 13).
 TITLES_PER_CHARACTER_LIMIT = 40
+
+# A search match this close is the name asked for, typed with a typo; a weaker one is
+# someone or something else. On the real data, typos score 0.62 ('spiderman') to 0.85
+# ('robert downy'), and names that aren't in the data get 0.44 to 0.53 for their best
+# match ('galactus', 'michael rooker'). Only the first kind is a source of an answer.
+SOURCE_MIN_SCORE = 0.6
 
 RECAST_NOTE = (
     "Several actors played this character; the data doesn't say who played it in which title."
@@ -274,15 +280,6 @@ def _iso(day: date | None) -> str | None:
     return day.isoformat() if day is not None else None
 
 
-def _titles(found: CharacterAppearances) -> dict[str, Any]:
-    """A character's titles, cut to TITLES_PER_CHARACTER_LIMIT, with how many were cut."""
-    shown = found.titles[:TITLES_PER_CHARACTER_LIMIT]
-    return {
-        "titles": [{**_item(each.title), "role": each.role_type} for each in shown],
-        "more_titles": len(found.titles) - len(shown) or None,
-    }
-
-
 def _validation_problems(error: ValidationError) -> str:
     """For example "title: Field required; order: Input should be 'release' or 'story'"."""
     problems = []
@@ -296,11 +293,16 @@ def _validation_problems(error: ValidationError) -> str:
 
 
 class Toolbox:
-    """The six tools, working on one database session and one embedder."""
+    """The six tools, working on one database session and one embedder.
 
-    def __init__(self, session: Session, embedder: Embedder) -> None:
+    `today` decides which titles are still to come ("upcoming"), the same day the system
+    prompt states.
+    """
+
+    def __init__(self, session: Session, embedder: Embedder, today: date) -> None:
         self._session = session
         self._embedder = embedder
+        self._today = today
         self._handlers: dict[str, Callable[[Any], ToolResult]] = {
             "search": self._search,
             "get_title": self._get_title,
@@ -328,6 +330,38 @@ class Toolbox:
         except (QueryError, ToolError, EmbeddingError) as error:
             return _error(str(error))
 
+    def _upcoming(self, title: TitleSummary) -> bool | None:
+        """True for a title that isn't out yet: dated after today, or not dated at all
+        (MCUAPI leaves the date out only for announced titles). None otherwise, which
+        leaves the key out of the JSON.
+
+        Labels give only the year, so without this the model can't tell that a title
+        coming later this year isn't out yet.
+        """
+        if title.release_date is None or title.release_date > self._today:
+            return True
+        return None
+
+    def _title_item(self, title: TitleSummary) -> dict[str, Any]:
+        return {**_item(title), "upcoming": self._upcoming(title)}
+
+    def _titles(self, found: CharacterAppearances) -> dict[str, Any]:
+        """A character's titles with their release dates, cut to TITLES_PER_CHARACTER_LIMIT,
+        with how many were cut."""
+        shown = found.titles[:TITLES_PER_CHARACTER_LIMIT]
+        return {
+            "titles": [
+                {
+                    **_item(each.title),
+                    "role": each.role_type,
+                    "release_date": _iso(each.title.release_date),
+                    "upcoming": self._upcoming(each.title),
+                }
+                for each in shown
+            ],
+            "more_titles": len(found.titles) - len(shown) or None,
+        }
+
     def _search(self, args: SearchArgs) -> ToolResult:
         types = tuple(EntityType) if args.kind == "any" else (EntityType(args.kind),)
         matches = search_names(self._session, args.query, types)
@@ -350,11 +384,13 @@ class Toolbox:
 
         # An answer can come from search alone ("Who played the Hulk?"), so the best
         # match is a source, or several when they score exactly the same (one name in two
-        # continuities). Weaker matches are only candidates, so they are not sources.
+        # continuities). Weaker matches are only candidates, so they are not sources, and
+        # neither is a best match that is only a look-alike of another name.
         best = [
             match
             for match in matches
             if (match.score, match.similarity) == (matches[0].score, matches[0].similarity)
+            and match.score >= SOURCE_MIN_SCORE
         ]
         sources = tuple(_source(match.item) for match in best)
         return ToolResult(to_json({"matches": items}), summary, sources)
@@ -365,6 +401,7 @@ class Toolbox:
         payload = {
             **_item(title),
             "release_date": _iso(title.release_date),
+            "upcoming": self._upcoming(title),
             "last_aired_date": _iso(details.last_aired_date),
             "season": title.season,
             "episodes": details.number_episodes,
@@ -421,7 +458,7 @@ class Toolbox:
                 "played_by": list(character.actors),
                 "recast": True if character.recast else None,
             },
-            **_titles(found),
+            **self._titles(found),
             "note": RECAST_NOTE if character.recast else None,
         }
         summary = f"{character.label}: {_count(len(found.titles), 'title')}"
@@ -436,7 +473,7 @@ class Toolbox:
             others = [name for name in character.actors if name.casefold() != actor.name.casefold()]
             shared_role = shared_role or bool(others)
             characters.append(
-                {**_item(character), "also_played_by": others or None, **_titles(appearances)}
+                {**_item(character), "also_played_by": others or None, **self._titles(appearances)}
             )
         payload = {
             "actor": _item(actor),
@@ -465,10 +502,10 @@ class Toolbox:
             "from": found.first if found.items else None,
             "to": last if found.items else None,
             "titles": [
-                {"n": found.first + index, **_item(title)}
+                {"n": found.first + index, **self._title_item(title)}
                 for index, title in enumerate(found.items)
             ],
-            "not_placed": [_item(title) for title in found.not_placed] or None,
+            "not_placed": [self._title_item(title) for title in found.not_placed] or None,
         }
         if found.items:
             where = f"titles {found.first}–{last} of {found.total}"

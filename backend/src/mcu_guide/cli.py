@@ -188,9 +188,10 @@ def chat_command(settings: Settings) -> int:
         def turn(history: Sequence[ChatMessage], question: str) -> Generator[AgentEvent]:
             # Each turn reads through its own session, so it sees the data as it is now
             # (for example after a `make import` in another terminal).
+            today = date.today()  # one day for the prompt and the tools' "upcoming"
             with session_factory() as session:
-                toolbox = Toolbox(session, embedder)
-                yield from run_turn(model, toolbox, history, question, date.today())
+                toolbox = Toolbox(session, embedder, today)
+                yield from run_turn(model, toolbox, history, question, today)
 
         try:
             run_chat(turn, model.name)

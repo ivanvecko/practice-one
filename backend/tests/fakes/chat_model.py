@@ -13,6 +13,9 @@ class FakeReply:
 
     text: str = ""
     tool_calls: tuple[ToolCall, ...] = ()
+    # The prompt size the fake reports for this call; 100 tokens a call when not set.
+    prompt_tokens: int | None = None
+    cut_off: bool = False  # the reply stopped at the length limit
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,8 @@ class FakeChatModel:
     replies: list[FakeReply]  # used in order, one per call
     name: str = "fake-chat"
     fail: ChatModelError | None = None  # raised by every call when set
+    context_tokens: int = 12_288
+    reply_tokens: int = 1_024
     calls: list[FakeCall] = field(default_factory=list)
 
     def stream_chat(
@@ -44,8 +49,11 @@ class FakeChatModel:
             yield ModelChunk(text=piece)
         yield ModelChunk(
             tool_calls=reply.tool_calls,
-            prompt_tokens=100 * len(self.calls),
+            prompt_tokens=(
+                reply.prompt_tokens if reply.prompt_tokens is not None else 100 * len(self.calls)
+            ),
             output_tokens=10,
+            cut_off=reply.cut_off,
         )
 
     def close(self) -> None:

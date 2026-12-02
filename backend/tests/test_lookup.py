@@ -3,7 +3,7 @@
 import pytest
 from sqlalchemy.orm import Session
 
-from mcu_guide.db.models import Title, TitleKind
+from mcu_guide.db.models import Character, Title, TitleKind
 from mcu_guide.services.lookup import (
     EntityType,
     QueryError,
@@ -66,6 +66,17 @@ def test_resolve_title_lists_candidates_when_ambiguous(catalog_session: Session)
     assert "title:show:2 Quiet Town season 2 (2023 show, MCU)" in message
 
 
+def test_ambiguous_title_lists_mcu_candidates_first(catalog_session: Session) -> None:
+    # The 1998 film is older, but the MCU one comes first: a small model tends to take the
+    # first candidate, and the prompt says to prefer the MCU.
+    with pytest.raises(QueryError) as error:
+        resolve_title(catalog_session, "Copper Falcon")
+    assert str(error.value).endswith(
+        "title:movie:1 Copper Falcon (2008 movie, MCU); "
+        "title:movie:3 Copper Falcon (1998 movie, Old Falcon Trilogy)"
+    )
+
+
 def test_resolve_title_suggests_closest_when_no_exact_name(catalog_session: Session) -> None:
     with pytest.raises(QueryError) as error:
         resolve_title(catalog_session, "Coper Falcon Returns")
@@ -105,6 +116,51 @@ def test_resolve_character_by_alias_is_ambiguous_across_continuities(
     message = str(error.value)
     assert "character:1 Mira Vale, alias Copper Falcon (MCU character)" in message
     assert "character:2 Mira Vale, alias Copper Falcon (Old Falcon Trilogy character)" in message
+
+
+# "Sam Unlisted" is named in the Town Mayor's `played_by` but has no actor record, like
+# 58 real actors (Idris Elba, Michael Rooker, ...). The characters they played are how
+# the agent finds them.
+
+
+def test_search_finds_an_actor_without_a_record_through_their_character(
+    catalog_session: Session,
+) -> None:
+    matches = search_names(catalog_session, "sam unlisted")
+    assert [(match.item.label, match.score) for match in matches] == [
+        ("Town Mayor (MCU character)", 1.0)
+    ]
+    # An actor search finds them too, with a typo.
+    actor_search = search_names(catalog_session, "Sam Unlistd", [EntityType.ACTOR])
+    assert [match.item.id for match in actor_search] == [MAYOR]
+
+
+def test_a_character_found_through_two_of_its_actors_is_listed_once(
+    catalog_session: Session,
+) -> None:
+    mayor = catalog_session.get_one(Character, MAYOR)
+    mayor.played_by_raw = "Casey Morrow, Sam Unlisted, Sam Unlistedson"
+    catalog_session.flush()
+    matches = search_names(catalog_session, "Sam Unlisted", [EntityType.ACTOR])
+    assert [match.item.id for match in matches] == [MAYOR]
+
+
+def test_an_actor_with_a_record_is_not_also_found_through_their_characters(
+    catalog_session: Session,
+) -> None:
+    matches = search_names(catalog_session, "Casey Morrow", [EntityType.ACTOR])
+    assert [match.item.label for match in matches] == ["Casey Morrow (actor)"]
+
+
+def test_resolve_actor_without_a_record_lists_the_characters_they_played(
+    catalog_session: Session,
+) -> None:
+    with pytest.raises(QueryError) as error:
+        resolve_character_or_actor(catalog_session, "sam unlisted")
+    assert str(error.value) == (
+        "'sam unlisted' has no actor record, but is named as an actor of: "
+        "character:3 Town Mayor (MCU character). Call again with one of these character refs."
+    )
 
 
 def test_resolve_character_or_actor_rejects_a_title_ref(catalog_session: Session) -> None:
