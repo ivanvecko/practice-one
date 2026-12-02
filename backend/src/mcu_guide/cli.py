@@ -5,17 +5,25 @@ pyproject.toml).
 - `wiki`: match titles to Wikipedia, store their story text as chunks, and embed them.
 - `embed`: only embed the chunks that still need it (for example after Ollama was down,
   or after changing EMBED_MODEL). Doesn't ask Wikipedia anything.
+- `chat`: ask the agent questions in the terminal (stage 3). Needs Ollama and CHAT_MODEL.
 """
 
 import argparse
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from datetime import date
 
 import httpx
+import ollama
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from mcu_guide.agent.events import AgentEvent
+from mcu_guide.agent.loop import run_turn
+from mcu_guide.agent.model import ChatMessage, ChatModel, OllamaChatModel
+from mcu_guide.agent.terminal import run_chat
+from mcu_guide.agent.tools import Toolbox
 from mcu_guide.config import Settings, get_settings
 from mcu_guide.db.base import make_engine, make_session_factory
 from mcu_guide.db.schema_version import schema_problem
@@ -42,6 +50,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "wiki", help="Match titles to Wikipedia, store their story text, and embed it."
     )
     commands.add_parser("embed", help="Embed the stored Wikipedia text that still needs it.")
+    commands.add_parser("chat", help="Ask the MCU Guide agent questions in the terminal.")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -52,6 +61,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return wiki_command(settings)
         case "embed":
             return embed_command(settings)
+        case "chat":
+            return chat_command(settings)
         case _:
             parser.error(f"unknown command {args.command}")
 
@@ -162,6 +173,42 @@ def build_wikimedia_client(settings: Settings) -> WikimediaClient:
         wikidata_url=settings.wikidata_api_url,
         wikipedia_url=settings.wikipedia_api_url,
         min_interval_s=settings.wikimedia_min_request_interval_s,
+    )
+
+
+def chat_command(settings: Settings) -> int:
+    engine = make_engine(settings.database_url)
+    try:
+        if not schema_is_current(engine):
+            return 1
+        session_factory = make_session_factory(engine)
+        embedder = build_embedder(settings)
+        model = build_chat_model(settings)
+
+        def turn(history: Sequence[ChatMessage], question: str) -> Generator[AgentEvent]:
+            # Each turn reads through its own session, so it sees the data as it is now
+            # (for example after a `make import` in another terminal).
+            with session_factory() as session:
+                toolbox = Toolbox(session, embedder)
+                yield from run_turn(model, toolbox, history, question, date.today())
+
+        try:
+            run_chat(turn, model.name)
+        finally:
+            model.close()
+            embedder.close()
+        return 0
+    finally:
+        engine.dispose()
+
+
+def build_chat_model(settings: Settings) -> ChatModel:
+    """The real Ollama chat model. The tests replace this function. The long timeout is
+    for the first question, which waits while Ollama loads the model (about 5 GB) into
+    memory."""
+    client = ollama.Client(host=settings.ollama_base_url, timeout=300.0)
+    return OllamaChatModel(
+        client, settings.chat_model, num_ctx=settings.chat_num_ctx, think=settings.chat_think
     )
 
 

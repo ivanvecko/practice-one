@@ -13,6 +13,7 @@ import mcu_guide.db.models  # noqa: F401  (registers the tables on Base.metadata
 from mcu_guide.config import get_settings
 from mcu_guide.db.base import Base, make_engine, make_session_factory
 from tests.db_guard import unsafe_test_database_reason
+from tests.fakes.catalog import seed_catalog
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -44,3 +45,11 @@ def session_factory(engine: Engine) -> sessionmaker[Session]:
     with engine.begin() as connection:
         connection.execute(text(f"TRUNCATE {table_names} RESTART IDENTITY CASCADE"))
     return make_session_factory(engine)
+
+
+@pytest.fixture
+def catalog_session(session_factory: sessionmaker[Session]) -> Iterator[Session]:
+    """A session over the small invented catalog in `tests/fakes/catalog.py`."""
+    seed_catalog(session_factory)
+    with session_factory() as session:
+        yield session

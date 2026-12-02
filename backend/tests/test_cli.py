@@ -12,6 +12,8 @@ from mcu_guide.config import Settings, get_settings
 from mcu_guide.db.models import WikiChunk
 from mcu_guide.importer.mcuapi_client import McuApiClient
 from mcu_guide.wiki.wikimedia_client import WikimediaClient
+from tests.fakes.catalog import seed_catalog
+from tests.fakes.chat_model import FakeChatModel, FakeReply, call_tool
 from tests.fakes.embedder import FakeEmbedder
 from tests.fakes.mcuapi import (
     FakeMcuApi,
@@ -235,3 +237,43 @@ def test_cli_refuses_to_run_on_an_outdated_schema(
     error_output = capsys.readouterr().err
     assert "Run `make migrate` first" in error_output
     assert wikimedia.requests == [] and mcuapi.requests == []
+
+
+def test_cli_chat_answers_with_tools_against_the_test_database(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_catalog(session_factory)
+    monkeypatch.setenv("DATABASE_URL", get_settings().test_database_url)
+    model = FakeChatModel(
+        [call_tool("get_title", title="Copper Falcon Returns"), FakeReply("In 2010.")]
+    )
+
+    def fake_build_chat_model(settings: Settings) -> FakeChatModel:
+        return model
+
+    def fake_build_embedder(settings: Settings) -> FakeEmbedder:
+        return FakeEmbedder(dimensions=3)
+
+    typed = iter(["When did Copper Falcon Returns come out?"])
+
+    def fake_input(prompt: str) -> str:
+        print(prompt, end="")
+        line = next(typed, None)
+        if line is None:
+            raise EOFError
+        return line
+
+    monkeypatch.setattr(cli, "build_chat_model", fake_build_chat_model)
+    monkeypatch.setattr(cli, "build_embedder", fake_build_embedder)
+    monkeypatch.setattr("builtins.input", fake_input)
+
+    assert main(["chat"]) == 0
+    out = capsys.readouterr().out
+    assert "MCU Guide chat (fake-chat)." in out
+    assert '· get_title {"title":"Copper Falcon Returns"} → Copper Falcon Returns' in out
+    assert "guide> In 2010." in out
+    assert "[title:movie:2]" in out
+    # The system prompt carries the real date, from date.today().
+    assert "Today's date is " in model.calls[0].messages[0].content

@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     # (not "latest") means the stored name always identifies the exact model build.
     embed_model: str = "nomic-embed-text:v1.5"
 
+    # The agent's chat model (`mcu-guide chat`). Pull it first: `ollama pull qwen3:8b`.
+    chat_model: str = "qwen3:8b"
+    # How many tokens the model sees at once: system prompt, tools, history and tool
+    # results. Ollama's own default is much smaller, so it is always sent explicitly.
+    chat_num_ctx: int = 12288
+    # qwen3 "thinks" (writes hidden reasoning) before answering unless told not to. Off,
+    # because on an M1 Pro that adds a long wait before every tool call.
+    chat_think: bool = False
+
 
 def get_settings() -> Settings:
     """Returns fresh settings on every call (no cache), so tests can change env vars."""
