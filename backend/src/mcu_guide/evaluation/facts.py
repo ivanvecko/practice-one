@@ -29,12 +29,20 @@ _PLAIN = str.maketrans(
 # case, plain apostrophes). The system prompt asks for "the MCU Guide's data doesn't have
 # it", but a model words it in many ways.
 NOT_FOUND_PATTERNS = (
-    # "doesn't have", "does not seem to have"
+    # "doesn't have", "does not seem to have", "don't know", "does not hold"
     r"\b(doesn't|does not|don't|do not|didn't|did not)\s+((seem|appear) to\s+)?"
-    r"(have|contain|include|list|mention|cover|provide|show|specify|state)\b",
+    r"(have|contain|include|list|mention|cover|provide|show|specify|state|know|hold|track"
+    r"|record|store|give)\b",
+    # "couldn't find", "can't tell", "not able to answer"
     r"\b(couldn't|could not|can't|cannot|wasn't able to|not able to|unable to)\s+"
-    r"(find|locate)\b",
+    r"(find|locate|tell|say|answer|confirm|determine)\b",
     r"\bno (information|data|details|record|records|mention|entry)\b",
+    # "has no birth date", "there's no budget", "the tools returned no figure"
+    r"\b(has|have|had|holds?|there's|there is|there are|returned|gave)\s+no\b",
+    # "the data lacks", "nothing in the data gives", "isn't something the data tracks"
+    r"\black(s|ing)?\b",
+    r"\bnothing\b[^.]{0,40}\b(data|database|records|tools?)\b",
+    r"\b(isn't|is not|aren't|are not)\s+something\b",
     # "not available", "isn't listed", "hasn't been recorded": "not" or a short "n't",
     # then the word.
     r"(\bnot|n't)\s+(yet\s+)?(been\s+)?"

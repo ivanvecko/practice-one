@@ -176,6 +176,8 @@ make eval ARGS="--help"                                # all options, --model am
 
 With `--repeat`, each round uses the next seed, and the report shows how many runs of each
 question passed. Ctrl-C stops the eval; the report then covers the runs that finished.
+"Agent done" is judged only when every question of the file ran: with `--category` or
+`--question` the report says "not judged".
 
 If Ollama stops or times out, that run fails with the error and the eval goes on. The
 report counts such runs in its header, lists them under "Errors", and then doesn't judge

@@ -1,6 +1,7 @@
 """Grading one run: pass or fail on the facts, and the grounding flags beside it."""
 
 from mcu_guide.agent.events import Source
+from mcu_guide.agent.tools import to_json
 from mcu_guide.evaluation.facts import FactResult
 from mcu_guide.evaluation.grade import grade, refs_seen
 from mcu_guide.evaluation.names import build_name_index
@@ -126,6 +127,15 @@ def test_names_from_the_history_are_not_support() -> None:
     question = ask(question="When was that?", history=history)
     result = grade(question, record("Ellis Thorne played her in 2008.", (TITLE_STEP,)), NAMES)
     assert result.unsupported_names == ("Ellis Thorne",)
+
+
+def test_a_name_after_a_line_break_in_a_result_is_supported() -> None:
+    # The JSON writes the passage's line break as "\n", which would glue the "n" to the
+    # next word ("nRowan"): the name must still count as returned.
+    passage = to_json({"passages": [{"text": "Filming ended.\nRowan Pike stars as Mira Vale."}]})
+    question = ask(question="Who stars in it?")
+    result = grade(question, record("Rowan Pike stars.", (step(passage, "search_plots"),)), NAMES)
+    assert result.unsupported_names == ()
 
 
 def test_names_in_left_out_results_are_not_support() -> None:

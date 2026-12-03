@@ -379,6 +379,7 @@ def test_cli_eval_picks_questions_by_category_and_shows_answers(
     out = capsys.readouterr().out
     assert '· get_title {"title":"Copper Falcon Returns"}' in out
     assert "  answer: In 2010." in out
+    assert "not judged (only 1 of the file's 2 questions ran)" in out
     assert [run["id"] for run in saved_runs(tmp_path)] == ["falcon-again"]
 
 

@@ -67,6 +67,7 @@ RUN = EvalRun(
     started_at=datetime(2026, 12, 2, 10, 15, 0),
     questions_file="questions.yaml",
     question_count=3,
+    questions_in_file=3,
     results=(
         make_result(LOKI, 1),
         make_result(PEPPER, 1),
@@ -168,6 +169,7 @@ def full_run(failing: Category | None = None, names: tuple[str, ...] = ()) -> Ev
         datetime(2026, 12, 2),
         "q",
         len(questions),
+        len(questions),
         results,
     )
 
@@ -176,6 +178,13 @@ def test_agent_done_when_everything_passes() -> None:
     report = render_report(full_run())
     assert "Agent done (spec §11): done" in report
     assert "temperature: 0.0" in report
+
+
+def test_agent_done_is_not_judged_on_part_of_the_file() -> None:
+    # Every category and all three design examples ran, but only 6 of the file's 27
+    # questions (for example picked with --question): no verdict on a sample.
+    report = render_report(replace(full_run(), questions_in_file=27))
+    assert "Agent done (spec §11): not judged (only 6 of the file's 27 questions ran)" in report
 
 
 def test_agent_done_says_why_not() -> None:

@@ -663,3 +663,16 @@ The same question, seed and settings, run in two separate invocations, gave the 
 ### Baseline
 
 qwen3:8b, seeds 1–5, 135 runs in 17.4 min: **47% pass, not done.** Tables, and a failure note for every failing question, are in `backend/evals/LOG.md`. No baseline failure was a scoring problem. The main patterns: answers from memory after one tool call (41 runs flagged), guessed refs, watch-order windows, conversations without tools, and two questions no tool can count across records.
+
+### PR #4 review fixes
+
+The owner chose five of the review's six findings. Each fix came with a test that failed first. When the saved baseline answers were graded again with the fixed scorer, no verdict or flag changed.
+
+- **The story-order design example checks the order.** Its first fact is now `/First Avenger[\s\S]*Captain Marvel[\s\S]*Infinity War/`. The old fact passed an answer in release order: before Endgame, release order also puts The First Avenger before Infinity War and includes Captain Marvel, but after Infinity War.
+- **More not-found wordings:** "has no", "there is no", "don't know", "can't tell", "lacks", "nothing in the data", "doesn't hold", "returned no" and "isn't something". Another model may refuse in these words, and before this fix such an answer failed every not_in_data question.
+- **Wider forbid lists:**
+  - `eternals-budget` forbids the remembered figure (200 or 236 million) in any wording. The data's own figures for Eternals ($402 million, 157 minutes) don't match it.
+  - `most-screen-time` forbids any length of time.
+- **Names after a line break count as support.** The name check now reads a tool result's decoded JSON strings (`grade.readable`). The raw JSON writes a line break as `\n`, which hid "Iman Vellani" in "…\nIman Vellani stars…". This affected 19 of 1,299 chunks.
+- **"Agent done" needs the whole file.** `EvalRun.questions_in_file` holds the file's question count. A run picked with `--question` or `--category` gets "not judged (only N of the file's M questions ran)".
+- **Not fixed (the owner's call):** names from a conversation's earlier turns still don't count as support.

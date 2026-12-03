@@ -10,7 +10,7 @@ How to read the numbers:
   - **sources:** an expected record never showed up in the tool results.
   - **tools:** no call of an expected tool returned a result without an error.
 - **Model errors** (Ollama stopped, timed out) fail their run. The report counts them in its header, lists them under "Errors", and doesn't judge "agent done" when there are any.
-- **Agent done (spec §11):** all three design examples pass in every run, every category scores at least 80%, and no run has the names flag.
+- **Agent done (spec §11):** all three design examples pass in every run, every category scores at least 80%, and no run has the names flag. It is judged only on a finished run of the whole question file.
 
 ---
 
@@ -100,7 +100,7 @@ Each failing question, with the kind of failure it looks like (from the full res
 - `tony-death`: all three passes are memory answers (above).
 - `holland-birthday` 5/5 and `conv-pepper` 2 of 5 answered without a tool call.
 
-**Scoring:** no baseline failure is a scoring problem, and no run ended in a model error. Two not-found phrasings ("isn't in the data", "not provided") were fixed before the baseline. After the final review widened the not-found phrases and ignored markdown underscores, the saved answers were graded again: no verdict changed.
+**Scoring:** no baseline failure is a scoring problem, and no run ended in a model error. Two not-found phrasings ("isn't in the data", "not provided") were fixed before the baseline. After the final review widened the not-found phrases and ignored markdown underscores, the saved answers were graded again: no verdict changed. The same after the PR #4 review fixes (an order-aware story-order fact, more not-found wordings, wider forbid lists, names after a line break in a passage): no verdict or flag changed, so the tables above stand.
 
 **Where stage 5 might start**, ordered by how many runs each pattern touches:
 1. **Answering from memory after one tool call:** 41 runs with unsupported names. The prompt could require a records tool (get_appearances, get_cast, search_plots) before any list of titles.

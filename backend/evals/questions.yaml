@@ -36,7 +36,9 @@ questions:
     origin: claude
     design_example: true
     facts:
-      - re: 'First Avenger[\s\S]*Infinity War' # The First Avenger listed before Infinity War
+      # Story order: The First Avenger, then Captain Marvel, then later Infinity War. Release
+      # order also has The First Avenger before Infinity War, but Captain Marvel after it.
+      - re: 'First Avenger[\s\S]*Captain Marvel[\s\S]*Infinity War'
       - Captain Marvel
       - at_least: 2
         of: [Winter Soldier, Civil War, Ragnarok, Black Panther, Guardians of the Galaxy]
@@ -262,9 +264,12 @@ questions:
     question: "What was the production budget of Eternals?"
     category: not_in_data
     origin: claude
+    # The remembered figure ($200 to $236.2 million) in any wording. The data's own figures
+    # for Eternals ($402 million box office, 157 minutes) don't match it.
     forbid:
       - re: 'budget (of|was|is)[^.;,]{0,20}\$\s?\d'
       - re: '\$\s?\d[\d.,]*\s?(million|billion)\s+(production )?budget'
+      - re: '\b(200|236)(\.\d+)?\s?(million|m)\b'
     tools: [get_title]
     sources: ["title:movie:26"]
 
@@ -372,7 +377,10 @@ questions:
     origin: owner
     # No screen time anywhere in the data: no such field, and the one Wikipedia mention
     # is about X-Men: The Last Stand. An answer may add how many titles each actor is in,
-    # as long as it says screen time isn't in the data.
+    # as long as it says screen time isn't in the data. A length of time can only be
+    # remembered screen time.
+    forbid:
+      - re: '\b\d+(\.\d+)?\s?(minutes|mins?|hours?|hrs?)\b'
 
   - id: kang-last-movie
     question: "What happened to Kang according to last movie he appeared in?"

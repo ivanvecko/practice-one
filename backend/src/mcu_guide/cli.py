@@ -352,6 +352,7 @@ def eval_command(settings: Settings, args: argparse.Namespace) -> int:
         started_at=started_at,
         questions_file=str(args.questions),
         question_count=len(questions),
+        questions_in_file=len(question_set.questions),
         results=tuple(results),
     )
     print()

@@ -44,6 +44,7 @@ class EvalRun:
     started_at: datetime
     questions_file: str
     question_count: int  # the questions chosen; with the seeds, the runs planned
+    questions_in_file: int  # every question of the file: "agent done" needs them all
     results: tuple[RunResult, ...]  # fewer than planned when Ctrl-C stopped the eval
 
     @property
@@ -264,6 +265,12 @@ def _agent_done(run: EvalRun, questions: Sequence[Question]) -> str:
     if errors:
         # A run that never got an answer says nothing about the agent.
         return f"{title}: not judged ({_errors_phrase(errors)})"
+    if run.question_count < run.questions_in_file:
+        # A few chosen questions (--question, --category) are a sample, not the agent.
+        return (
+            f"{title}: not judged (only {run.question_count} of the file's "
+            f"{run.questions_in_file} questions ran)"
+        )
     designs = [question for question in questions if question.design_example]
     categories = {question.category for question in questions}
     if len(designs) < 3 or categories != set(CATEGORIES):

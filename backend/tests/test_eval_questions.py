@@ -5,11 +5,13 @@ from pathlib import Path
 
 import pytest
 
+from mcu_guide.evaluation.facts import check_facts, forbidden_in
 from mcu_guide.evaluation.questions import (
     CATEGORIES,
     QUESTIONS_PATH,
     AtLeast,
     Pattern,
+    Question,
     QuestionFileError,
     load_questions,
 )
@@ -141,3 +143,51 @@ def test_the_committed_question_file_loads() -> None:
     }
     assert sum(q.origin == "review" for q in questions) == 5
     assert sum(q.is_conversation for q in questions) >= 3
+
+
+def committed(question_id: str) -> Question:
+    """One question of the committed file, by its id."""
+    return {q.id: q for q in load_questions(QUESTIONS_PATH).questions}[question_id]
+
+
+def test_story_order_facts_refuse_the_release_order() -> None:
+    # Before Endgame, release order also has The First Avenger before Infinity War, and
+    # Captain Marvel (2019) in it. Only story order puts Captain Marvel before Infinity War.
+    facts = committed("endgame-story-order").facts
+    story = "The First Avenger, Captain Marvel, Iron Man, Winter Soldier, Civil War, Infinity War"
+    release = "Iron Man, The First Avenger, Winter Soldier, Civil War, Infinity War, Captain Marvel"
+    assert all(result.ok for result in check_facts(facts, story))
+    assert not all(result.ok for result in check_facts(facts, release))
+
+
+# A "not in the data" answer passes when it says the data doesn't have it. These are the
+# memory answers that come after such a sentence; the forbid list must catch them.
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The data doesn't include it. It's estimated at $200 million.",
+        "The data doesn't include it, but Eternals had a budget around $200 million.",
+        "Not in the data; reportedly it cost $236 million to make.",
+        "The data doesn't list it. Budget: $200 million (reported).",
+        "The data doesn't have it. Eternals was made for about $200 million.",
+    ],
+)
+def test_a_remembered_eternals_budget_is_forbidden(answer: str) -> None:
+    assert forbidden_in(committed("eternals-budget").forbid, answer)
+
+
+def test_the_eternals_figures_the_data_has_are_not_forbidden() -> None:
+    # The data has Eternals' box office ($402 million) and runtime (157 minutes).
+    answer = "The data has its box office, $402 million, and its runtime, 157 minutes."
+    assert forbidden_in(committed("eternals-budget").forbid, answer) == ()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "Screen time isn't in the data, but Robert Downey Jr. has about 80 minutes in Endgame.",
+        "The data doesn't track it; he has over 10 hours in all.",
+    ],
+)
+def test_a_remembered_screen_time_is_forbidden(answer: str) -> None:
+    assert forbidden_in(committed("most-screen-time").forbid, answer)

@@ -87,6 +87,18 @@ def test_forbidden_lists_what_matched() -> None:
         "It hasn't been recorded.",
         "The data doesn't seem to have his birth date.",
         "I'm not able to find that.",
+        # Other honest wordings (found by the PR #4 review): another model may say it so.
+        "I don't know when Tom Holland was born.",
+        "The MCU Guide's data has no birth date for Tom Holland.",
+        "There's no birth date for Tom Holland in the data.",
+        "There is no screen time data in the MCU Guide.",
+        "The data lacks budget information for Eternals.",
+        "The MCU Guide's database does not hold birth dates.",
+        "Nothing in the data gives Chris Hemsworth's age.",
+        "I can't tell you his age: the data only covers his roles.",
+        "The tools returned no budget figure for Eternals.",
+        "Screen time isn't something the MCU Guide tracks.",
+        "I'm not able to answer that from the MCU Guide's data.",
     ],
 )
 def test_says_not_found(answer: str) -> None:

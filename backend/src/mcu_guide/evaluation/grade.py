@@ -9,8 +9,11 @@ Two separate things, shown in separate columns of the report:
   used. A right answer from memory passes and is flagged.
 """
 
+import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 from mcu_guide.evaluation.facts import FactResult, check_facts, forbidden_in, says_not_found
 from mcu_guide.evaluation.names import NameIndex, unsupported_names
@@ -58,6 +61,32 @@ def refs_seen(record: TurnRecord) -> frozenset[str]:
     return frozenset(refs | {source.ref for source in record.sources})
 
 
+def readable(result: str) -> str:
+    """The text of a tool result as the model reads it: the strings of its JSON, decoded.
+
+    The raw JSON writes a line break inside a passage as "\\n", which would glue the "n"
+    to the next word ("nIman Vellani") and hide that name from the support check. A result
+    that isn't JSON is used as it is.
+    """
+    try:
+        data = json.loads(result)
+    except ValueError:  # json.JSONDecodeError is a ValueError
+        return result
+    return "\n".join(_strings(data))
+
+
+def _strings(value: Any) -> Iterator[str]:
+    """Every string inside a decoded JSON value, without the keys."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
 def grade(question: Question, record: TurnRecord, names: NameIndex) -> Grade:
     facts = check_facts(question.facts, record.answer)
     forbidden = forbidden_in(question.forbid, record.answer)
@@ -68,7 +97,7 @@ def grade(question: Question, record: TurnRecord, names: NameIndex) -> Grade:
 
     # Support for a name: this turn's question and the tool results the model read. Not
     # the earlier turns of a conversation: every question gets fresh tool calls.
-    support = [question.question, *record.seen_results]
+    support = [question.question, *(readable(result) for result in record.seen_results)]
     seen = refs_seen(record)
     used_tools = {step.tool for step in record.steps if step.ok}
     return Grade(
