@@ -40,3 +40,18 @@ def test_wiki_and_ollama_settings_have_defaults(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setenv("EMBED_MODEL", "other-model")
     assert SettingsWithoutEnvFile().embed_model == "other-model"
+
+
+CHAT_KEYS = ["CHAT_MODEL", "CHAT_NUM_CTX", "CHAT_THINK"]
+
+
+def test_chat_settings_have_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in CHAT_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    settings = SettingsWithoutEnvFile()
+    assert settings.chat_model == "qwen3:8b"
+    assert settings.chat_num_ctx == 12288
+    assert settings.chat_think is False
+
+    monkeypatch.setenv("CHAT_MODEL", "other:1b")
+    assert SettingsWithoutEnvFile().chat_model == "other:1b"

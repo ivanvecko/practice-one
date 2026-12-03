@@ -7,7 +7,7 @@ PG_BIN ?= /opt/homebrew/opt/postgresql@18/bin
 
 DATABASES := mcu_guide mcu_guide_test
 
-.PHONY: db-setup migrate import wiki embed test check fmt
+.PHONY: db-setup migrate import wiki embed chat test check fmt
 
 ## Create the main and the test database (skips any that already exist).
 db-setup:
@@ -34,6 +34,10 @@ wiki:
 ## Embed only the chunks that still need it (after Ollama was down, or a new EMBED_MODEL).
 embed:
 	cd backend && uv run mcu-guide embed
+
+## Ask the agent questions in the terminal (needs Ollama and the chat model: see README).
+chat:
+	cd backend && uv run mcu-guide chat
 
 ## Run the tests (they use the test database).
 test:

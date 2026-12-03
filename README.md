@@ -5,12 +5,13 @@ our own database, running on local models through Ollama, plus a few list pages.
 
 - Design: [docs/superpowers/specs/2026-12-01-mcu-guide-design.md](docs/superpowers/specs/2026-12-01-mcu-guide-design.md)
 - Plans: [stage 1, MCUAPI import](docs/superpowers/plans/2026-12-01-mcu-guide-plan-1-data-import.md),
-  [stage 2, Wikipedia](docs/superpowers/plans/2026-12-01-mcu-guide-plan-2-wikipedia.md)
+  [stage 2, Wikipedia](docs/superpowers/plans/2026-12-01-mcu-guide-plan-2-wikipedia.md),
+  [stage 3, agent core](docs/superpowers/plans/2026-12-02-mcu-guide-plan-3-agent-core.md)
 
 So far the backend can copy all [MCUAPI](https://github.com/AugustoMarcelo/mcuapi) data into
 Postgres, match every title to its English Wikipedia article, and store the articles' story
-text as embedded chunks for the agent's plot search. The agent and the web app come in later
-stages.
+text as embedded chunks for plot search. On top of that, a chat agent answers questions in
+the terminal with six tools over that data. The web app comes in later stages.
 
 ## Prerequisites (macOS)
 
@@ -80,6 +81,62 @@ the title has no article yet (for example an announced film), then run `make wik
 `make embed` embeds the chunks that still need it, without asking Wikipedia anything. Use
 it when `wiki` said Ollama wasn't running, or after changing `EMBED_MODEL` in `.env` (every
 chunk is then embedded again with the new model).
+
+## Chat in the terminal
+
+The agent answers from our database and the stored Wikipedia text, using a local chat model
+through Ollama. Pull the model once (5.2 GB), then start the chat:
+
+```bash
+ollama pull qwen3:8b
+make chat
+```
+
+```text
+you> Who directed Avengers: Secret Wars?
+  · search {"query":"Avengers: Secret Wars","kind":"title"} → 6 matches: Avengers: Secret Wars (2027 movie, MCU), …
+  · get_title {"title":"title:movie:40"} → Avengers: Secret Wars (2027 movie, MCU)
+guide> Avengers: Secret Wars was directed by Joe Russo and Anthony Russo.
+  Sources:
+   - Avengers: Secret Wars (2027 movie, MCU) [title:movie:40]
+  (2 tool rounds, 5.1s, prompt 1301 tokens)
+```
+
+- A line starting with `·` is one tool call: the tool, the arguments the model sent, and a
+  one-line summary of the result. `✗` marks a call that failed. The model reads the error
+  message and usually tries again.
+- `Sources` lists, with their refs, the records and Wikipedia passages the tools looked up
+  for the answer. For a name search that is its best match: "Hulk" lists Bruce Banner,
+  not She-Hulk.
+- The last line says how many rounds of tool calls the answer took (at most 6), how long it
+  took, and how many tokens of context the model read in its last step.
+- When 6 rounds aren't enough, or the tool results would no longer fit in the model's
+  context (`CHAT_NUM_CTX`), the agent stops looking things up, answers with what it has,
+  and says the answer may be incomplete.
+- An answer stops at 1,024 tokens, about 750 words. A longer one ends with a note that it
+  was cut off.
+- `/new` starts a new conversation, and `/quit` or Ctrl-D leaves. Ctrl-C stops the current
+  answer. The model sees the last 6 questions and answers, so a follow-up such as "and who
+  directed it?" works.
+
+A known weakness, to be measured in stage 4: after two or three questions in one
+conversation, qwen3:8b often answers from its own memory instead of looking things up, and
+then it can be wrong. The last line then says "no tools used". Use `/new` to start fresh.
+
+The model needs about 6 GB of memory while it is loaded (`ollama ps` shows it). Ollama
+unloads it after 5 idle minutes.
+
+Settings in `.env` (see `.env.example`):
+
+- `CHAT_MODEL`: the Ollama model, `qwen3:8b` by default. It has to support tool calls.
+- `CHAT_NUM_CTX`: the context window in tokens, 12288 by default. A bigger one fits more
+  tool results in one answer but needs more memory.
+- `CHAT_THINK`: qwen3's thinking mode, `false` by default. It's slower, and lookups don't
+  need it. It also keeps 2,048 more tokens of the context free for the thinking, so fewer
+  tool results fit.
+
+Everything runs on this Mac. During a chat nothing goes over the network except to the
+local Ollama.
 
 ## Tests and checks
 

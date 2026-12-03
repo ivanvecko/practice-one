@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import Engine, delete, func, inspect, select
+from sqlalchemy import Engine, delete, func, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -57,3 +57,10 @@ def test_deleting_title_cascades_to_appearances(session_factory: sessionmaker[Se
     with session_factory() as s:
         assert s.scalar(select(func.count()).select_from(Appearance)) == 0
         assert s.scalar(select(func.count()).select_from(Character)) == 1
+
+
+def test_trigram_similarity_is_available(engine: Engine) -> None:
+    """pg_trgm (migration 0003) gives the `search` tool its typo-tolerant name matching."""
+    with engine.connect() as connection:
+        score = connection.scalar(text("SELECT similarity('Copper Falcon', 'Coper Falcon')"))
+    assert score is not None and score > 0.5

@@ -2,8 +2,8 @@
 
 An embedding is a list of numbers (768 for nomic-embed-text) that places a text in a
 "meaning space": texts about similar things get vectors that point in similar
-directions. The agent's plot search (stage 3) embeds the question and looks for the
-stored chunks whose vectors are closest.
+directions. The agent's plot search embeds the question with `embed_query` and looks for
+the stored chunks whose vectors are closest.
 
 This module sits outside `wiki/` because stage 3 embeds questions with the same model.
 """
@@ -18,6 +18,7 @@ import httpx
 # "search_document: " on stored text and "search_query: " on questions. Keyed by the
 # model's name without its tag, so any tag of the model gets the same prefix.
 DOCUMENT_PREFIXES: dict[str, str] = {"nomic-embed-text": "search_document: "}
+QUERY_PREFIXES: dict[str, str] = {"nomic-embed-text": "search_query: "}
 
 
 class EmbeddingError(Exception):
@@ -33,12 +34,19 @@ class Embedder(Protocol):
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]: ...
 
+    def embed_query(self, text: str) -> list[float]: ...
+
     def close(self) -> None: ...
 
 
 def document_prefix(model: str) -> str:
     """The prefix to put in front of stored text for `model` ("" if none is needed)."""
     return DOCUMENT_PREFIXES.get(model.split(":")[0], "")
+
+
+def query_prefix(model: str) -> str:
+    """The prefix to put in front of a question for `model` ("" if none is needed)."""
+    return QUERY_PREFIXES.get(model.split(":")[0], "")
 
 
 class OllamaEmbedder:
@@ -54,9 +62,17 @@ class OllamaEmbedder:
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         """One vector per text, in the same order. One request for all of them."""
         prefix = document_prefix(self._model)
+        return self._embed([prefix + text for text in texts])
+
+    def embed_query(self, text: str) -> list[float]:
+        """The vector of a question, to compare with the stored documents' vectors."""
+        [vector] = self._embed([query_prefix(self._model) + text])
+        return vector
+
+    def _embed(self, inputs: list[str]) -> list[list[float]]:
         payload = {
             "model": self._model,
-            "input": [prefix + text for text in texts],
+            "input": inputs,
             # By default Ollama silently cuts text that is longer than the model's context.
             # Our chunks are far shorter, so if one ever isn't, fail loudly instead.
             "truncate": False,
@@ -83,8 +99,8 @@ class OllamaEmbedder:
             )
 
         vectors: list[list[float]] = response.json()["embeddings"]
-        if len(vectors) != len(texts):
-            raise EmbeddingError(f"Ollama returned {len(vectors)} vectors for {len(texts)} texts")
+        if len(vectors) != len(inputs):
+            raise EmbeddingError(f"Ollama returned {len(vectors)} vectors for {len(inputs)} texts")
         return vectors
 
     def close(self) -> None:
