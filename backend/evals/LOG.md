@@ -110,3 +110,117 @@ Each failing question, with the kind of failure it looks like (from the full res
 5. **Capability gaps:** "most movies by a director" and "actors with several characters" need a tool that counts across records.
 
 **Repeatability:** a seed gives very nearly the same run on this Mac, but not an exact copy (seen in the smoke run). Compare rounds by pass rates over all 5 seeds, not by single runs.
+
+---
+
+## Stage 5: improvement rounds
+
+Each round changes one thing, then runs the whole eval with seeds 1–5 (`make eval ARGS="--repeat 5"`). Plan: `docs/superpowers/plans/2026-12-03-mcu-guide-plan-5-improvement.md`.
+
+- **Data:** `mcu_guide_stage5`, a copy of the baseline's `mcu_guide_stage4`. Every round runs on the baseline's chunking (chunks of up to 1,200 characters, from the lead and the story sections; `nomic-embed-text:v1.5`), unless its entry says otherwise.
+- **Keep rule:** a change is kept when its round's target reaches the threshold the plan set in advance. Besides that:
+  - overall pass may fall by at most N;
+  - the owner questions' pass may fall by at most 2 of 25 runs;
+  - runs with the names flag may rise by at most 5.
+
+  Each round is compared with the current best, not with the baseline. Dropped rounds are listed too.
+- **N, the noise margin,** is 4 points (round 0).
+- **Scorer change (2026-12-03, agreed by the owner):** an answer that says the data has something "not explicitly provided" (or "not directly listed", "not specifically stated") now counts as saying the data doesn't have it. Before, an adverb between "not" and the verb hid it from the scorer. Every saved result was graded again with the change.
+  - Only `eternals-budget` changed: +1 run in round 1, and +5 in each of rounds 2, 3 and 4. In the baseline and round 0 one run now counts as "not found" but still fails, because it also gives a remembered budget.
+  - No keep-or-drop decision changed.
+  - The table and the round entries below use the new grades.
+
+### Rounds at a glance
+
+Pass rates are per category over 5 seeds. Flags are counted in runs. The design examples are endgame-story-order / wanda-arc / loki-actor.
+
+| round | change | kept | pass | lookup | multi_step | watch_order | plot | recast | not_in_data | no tools | names | sources | tools | design | owner | conv no tools | min |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
+| base | stage 4 baseline | – | 47% | 100% | 60% | 7% | 23% | 25% | 80% | 17 | 41 | 52 | 50 | 0/1/3 | 20% | 12/15 | 17.4 |
+| 0 | none (the same agent again) | – | 47% | 100% | 60% | 7% | 26% | 25% | 80% | 17 | 42 | 52 | 50 | 0/2/3 | 20% | 12/15 | 17.8 |
+| 1 | earlier turns as a digest in the system prompt | yes | 50% | 100% | 60% | 7% | 23% | 25% | 100% | 10 | 35 | 48 | 43 | 0/1/3 | 20% | 5/15 | 18.3 |
+| 2 | refuse refs the model hasn't seen in this turn | yes | 53% | 100% | 60% | 7% | 34% | 25% | 100% | 10 | 31 | 33 | 48 | 0/0/3 | 20% | 5/15 | 19.2 |
+| 3 | watch order: clearer after/before, paging hints | yes | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 10 | 30 | 26 | 42 | 0/0/5 | 20% | 5/15 | 21.0 |
+| 4 | plot search: at most 2 passages per article | no | 64% | 100% | 80% | 40% | 46% | 25% | 100% | 10 | 22 | 31 | 43 | 0/2/4 | 20% | 5/15 | 20.3 |
+
+### Round 0: the same agent again (2026-12-03)
+
+- **Setup:** the agent as merged (`main` at 1e8c7b7), qwen3:8b at its default temperature, on `mcu_guide_stage5`.
+- **Result:** 64 of 135 runs passed, against the baseline's 63. One run changed: a `wanda-arc` run passed (2/5 instead of 1/5). One more run had the names flag. Every other question and flag is the same.
+- **What it means:**
+  - With the same seeds, an eval repeats almost exactly, so the noise margin N stays at the plan's floor of 4 points.
+  - The floor is there for a bigger source of noise. Any change to the prompt or the tools sends the model down a different random path, much like new seeds. From the per-question pass rates, two evals on different seeds would differ by about 3 points (one standard deviation).
+- **Hand checks:**
+  - `holland-birthday` passed 5/5 without a tool call;
+  - `conv-pepper` and `conv-hemsworth-age` have 2 passes each without one;
+  - `first-after-endgame` had no passes to check.
+
+### Round 1: earlier turns as a digest in the system prompt (2026-12-03): kept
+
+- **Change:** the earlier questions and answers no longer go to the model as messages of their own. They go into the system prompt, under a heading that says to use them only to understand the new question and to look every fact up again. The model then sees one system message and the new question (`agent/prompt.py`, `agent/loop.py`).
+- **Target:** conversation runs without a tool call, at most 6 of 15. **Result: 5/15** (was 12/15). Kept.
+- **The rest, against round 0:**
+  - Overall pass rose from 64 to 67 of 135.
+  - Runs with the names flag fell from 42 to 35, and those with the sources flag from 52 to 48.
+  - The owner questions held at 5/25.
+  - not_in_data rose from 80% to 100% (`conv-hemsworth-age` 2/5 → 5/5, `eternals-budget` 4/5 → 5/5).
+  - plot fell by one run (`tony-death` 3/5 → 2/5), within the noise.
+- **The conversations:**
+  - `conv-pepper` now calls get_appearances in every run, with no flags (5/5).
+  - `conv-gamora` calls search_plots in every run, but the passages rarely hold the facts asked for (1/5), so it is now a retrieval failure, not a memory one.
+  - `conv-hemsworth-age` passes 5/5, but still without a tool call: it says the data has no age without checking.
+- **Time:** conversation runs now take 8.2 s on average (3.6 s before), because they look things up. Other runs are unchanged (8.1 s). The system prompt can no longer be reused from Ollama's cache between turns, but no slowdown shows.
+- **Hand checks:** `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call. `first-after-endgame` had no passes to check.
+
+### Round 2: refuse refs the model hasn't seen in this turn (2026-12-03): kept
+
+- **Change:** before a tool runs, the loop checks every argument that is a ref. A ref is fine if it appeared in the question or in a tool result the model read in this turn, errors included. Any other ref gets the error "didn't come from a tool result for this question; find the ref with search first, or pass the exact name", and the tool doesn't run (`agent/loop.py`, `services/refs.py`).
+- **Target:** runs with the sources flag, down by more than 5. **Result: 48 → 33.** Plot didn't fall, and no answer became incomplete. Kept.
+- **What happened:**
+  - 26 calls were refused, in `tony-death`, `bucky-winter-soldier`, `eternals-budget`, `conv-gamora` (5 each), `wanda-arc` (4) and `mcu-2021` (2).
+  - Every refused call was followed by a `search`, as the error asks.
+  - `tony-death` went from 2/5 to 5/5 with no flags: its passages now come from the Endgame article.
+  - `bucky-winter-soldier` went to 5/5, and `conv-gamora` to 2/5 (from 1/5).
+  - Names flags fell from 35 to 31. Overall pass rose from 67 to 71. The owner questions held at 5/25.
+- **`eternals-budget` now finds the right record:** the guessed ref is refused, then the run searches "Eternals" and reads its details. Every answer says the budget isn't in the data and adds the data's box office figure (5/5).
+  - With the merged scorer this round showed 0/5, because the answers say "not explicitly provided". That miss led to the scorer change above.
+- **`wanda-arc` went 1/5 → 0/5:** its runs now search plots without guessed refs, but the passages don't cover enough of her films (round 4 is about that).
+- **Time:** 19.2 min. A refusal costs one more round: one model call plus a search.
+- **Hand checks:** `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call. `first-after-endgame` had no passes to check.
+
+### Round 3: watch order with clearer after/before and paging hints (2026-12-03): kept
+
+- **Change:** two changes to get_watch_order (`agent/tools.py`).
+  - The after and before descriptions now say the list starts with the very next title, or ends with the title right before it.
+  - A result that stops short of the full list now says how many titles are left on each side ("earlier" or "later") and gives the exact call that fetches them (`next_call`). The tool description says so too.
+- **Target:** watch_order at least 4/15. **Result: 4/15** (was 1/15). Kept.
+- **Where the gain came from:**
+  - `first-after-endgame` went from 0/5 to 4/5, with no flags on the passing runs. Each passes the exact name, `after: "Avengers: Endgame"`, and reads the next title.
+  - The paging hints did not help. 15 results carried a `next_call`, and the model followed none of them.
+  - `mcu-2021` went from 1/5 to 0/5. Every run reads the first 30 titles in release order, which end before 2021, then names 2021 titles from memory (names flag 5/5).
+- **The rest, against round 2:**
+  - Overall pass rose from 71 to 80 of 135.
+  - Runs with the sources flag fell from 33 to 26, and names flags from 31 to 30. The owner questions held at 5/25.
+  - multi_step rose from 18 to 21 runs (`loki-actor` 3/5 → 5/5, `civil-war-homecoming` 0/5 → 1/5). plot rose from 12 to 15 (`conv-gamora` 2/5 → 5/5).
+  - Those questions don't use get_watch_order. A changed tool description changes every prompt, which sends the model down new random paths (see round 0), so treat those gains as noise.
+- **Time:** 21.0 min.
+- **Hand checks:**
+  - `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call.
+  - The four `first-after-endgame` passes name Spider-Man: Far From Home from the tool result.
+
+### Round 4: plot search returns at most 2 passages per article (2026-12-03): dropped
+
+- **Change:** search_plots returned at most 2 passages from one article, and up to 8 passages (2 per title) when the model named several titles (`services/plots.py`, `agent/tools.py`).
+- **Target:** plot up by 3 runs or more. **Result: 15 → 16 of 35.** Dropped, and the code is back to round 3.
+- **What the cap did:**
+  - It worked as built. No result had more than 2 passages from one article (19 of 19 searches did in round 3), and a search returned passages from 1.9 articles on average (was 1.3).
+  - `wanda-arc`, a design example, went from 0/5 to 2/5. Its searches name 3 to 8 of her titles, and now get passages from several of them.
+  - Searches that name one title got 2 passages instead of 5, because one article can give only 2. `tony-death` went from 5/5 to 4/5.
+  - `avengers-endings` got 8 passages per search, from all four films, but all of them introductions: each article's two closest chunks are its introduction. It stayed at 0/5.
+- **The rest, against round 3:**
+  - Overall pass rose from 80 to 86 of 135, and names flags fell from 30 to 22.
+  - Most of the gain is in questions that don't search plots (`civil-war-homecoming` 1/5 → 5/5, `first-after-endgame` 4/5 → 5/5). A changed tool description reshuffles every answer (see round 0), so the plan's rule judges a round by its own target.
+- **For later rounds:**
+  - A cap that applies only when several articles compete would keep 5 passages for one title.
+  - `avengers-endings` points at round 7 (leave introductions out of plot search). In round 3 its searches returned 15 introductions.
+- **Time:** 20.3 min.
