@@ -72,15 +72,10 @@ def test_history_goes_before_the_question() -> None:
     )
     run_case(model, FixedTools("{}"), question, TODAY)
     messages = model.calls[0].messages
-    assert [message.role for message in messages] == [
-        "system",
-        "user",
-        "assistant",
-        "user",
-        "assistant",
-        "user",
-    ]
-    assert messages[2].content == "In 2008."
+    # The loop puts the earlier turns into the system prompt's digest (stage 5, round 1).
+    assert [message.role for message in messages] == ["system", "user"]
+    assert "User: When did Copper Falcon come out?\nYou: In 2008." in messages[0].content
+    assert "User: Who directed it?\nYou: Dana Example." in messages[0].content
     assert messages[-1].content == "And the second one?"
 
 

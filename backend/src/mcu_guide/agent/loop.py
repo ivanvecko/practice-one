@@ -7,7 +7,8 @@ it comes; stage 6 sends each one to the browser as a server-sent event.
 
 One turn goes like this:
 
-1. The model gets the system prompt, the recent conversation and the question.
+1. The model gets the system prompt (with a digest of the recent conversation) and the
+   question.
 2. It answers with text, or asks for tool calls.
 3. Tool calls run, their results go back to the model, and it gets another go: one
    "round". After MAX_TOOL_ROUNDS rounds, or once the results fill the model's context,
@@ -33,8 +34,8 @@ MAX_TOOL_ROUNDS = 6
 # One reply may ask for several tools at once. Past four, the model is casting about
 # rather than looking something up, so the rest get an error result instead of running.
 MAX_CALLS_PER_ROUND = 4
-# How many earlier questions (with their answers) the model sees, so "and who directed
-# it?" works without the conversation filling the context.
+# How many earlier questions (with their answers) the system prompt's digest holds, so
+# "and who directed it?" works without the conversation filling the context.
 MAX_HISTORY_TURNS = 6
 
 # The context budget. A prompt longer than the model's context isn't refused: Ollama
@@ -109,9 +110,10 @@ def run_turn(
     A ChatModelError (for example Ollama not running) is raised to the caller.
     """
     started = time.monotonic()
+    # The earlier turns go into the system prompt as a digest, not in as messages of their
+    # own: see `system_prompt` for why.
     messages = [
-        ChatMessage("system", system_prompt(today)),
-        *trim_history(history),
+        ChatMessage("system", system_prompt(today, trim_history(history))),
         ChatMessage("user", question),
     ]
     answer = ""  # all the text shown so far

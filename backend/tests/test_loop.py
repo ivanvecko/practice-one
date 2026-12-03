@@ -31,6 +31,7 @@ from mcu_guide.agent.loop import (
     trim_history,
 )
 from mcu_guide.agent.model import ChatMessage, ChatModelError, ToolCall
+from mcu_guide.agent.prompt import EARLIER_HEADING, SYSTEM_PROMPT, system_prompt
 from mcu_guide.agent.tools import TOOL_DEFINITIONS, Toolbox, ToolResult
 from tests.fakes.chat_model import FakeChatModel, FakeReply, call_tool
 from tests.fakes.embedder import FakeEmbedder
@@ -336,23 +337,43 @@ def test_history_is_trimmed_and_old_tool_messages_are_dropped() -> None:
     model = FakeChatModel([FakeReply("Hi.")])
     turn(model, "Q8", history)
     sent = model.calls[0].messages
-    assert len(sent) == 14
-    assert sent[0].role == "system"
-    assert [message.content for message in sent[1:]] == [
-        "Q2",
-        "A2",
-        "Q3",
-        "A3",
-        "Q4",
-        "A4",
-        "Q5",
-        "A5",
-        "Q6",
-        "A6",
-        "Q7",
-        "A7",
-        "Q8",
+    # The earlier turns are in the system prompt's digest, not in the message list.
+    assert [(message.role, message.content) for message in sent[1:]] == [("user", "Q8")]
+    lines = sent[0].content.splitlines()
+    digest = lines[lines.index(EARLIER_HEADING) + 1 :]
+    expected = [(f"User: Q{number}", f"You: A{number}") for number in range(2, 8)]
+    assert digest == [line for pair in expected for line in pair]
+    assert "{}" not in sent[0].content  # the old tool result stays out
+
+
+def test_earlier_turns_go_into_the_system_prompt() -> None:  # Review Focus 1
+    history = [
+        ChatMessage("user", "When did Copper Falcon come out?"),
+        ChatMessage("assistant", "In 2008."),
+        ChatMessage("user", "Who played Mira Vale?"),
+        ChatMessage("assistant", "Ada Stone."),
     ]
+    model = FakeChatModel([FakeReply("Two more.")])
+    turn(model, "Which other movies is she in?", history)
+    sent = model.calls[0].messages
+    assert [message.role for message in sent] == ["system", "user"]
+    assert sent[1].content == "Which other movies is she in?"
+    prompt = sent[0].content
+    assert "Today's date is 2026-12-02." in prompt
+    expected_order = [
+        EARLIER_HEADING,
+        "User: When did Copper Falcon come out?",
+        "You: In 2008.",
+        "User: Who played Mira Vale?",
+        "You: Ada Stone.",
+    ]
+    positions = [prompt.index(line) for line in expected_order]
+    assert positions == sorted(positions)
+
+
+def test_without_history_the_system_prompt_has_no_digest() -> None:
+    assert system_prompt(TODAY) == SYSTEM_PROMPT.format(today="2026-12-02")
+    assert EARLIER_HEADING not in system_prompt(TODAY)
 
 
 def test_trim_history_keeps_everything_when_short() -> None:

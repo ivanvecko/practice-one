@@ -1,6 +1,9 @@
-"""The system prompt: the rules the model follows in every turn."""
+"""The system prompt: the rules the model follows in every turn, and the conversation so far."""
 
+from collections.abc import Sequence
 from datetime import date
+
+from mcu_guide.agent.model import ChatMessage
 
 # The model reads this first in every turn. Rule 2 matters most: an 8B model knows a lot
 # about Marvel from training and will happily answer from memory, so the prompt insists
@@ -27,6 +30,25 @@ answer.
 Today's date is {today}."""
 
 
-def system_prompt(today: date) -> str:
-    """The system prompt with today's date, for example "Today's date is 2026-12-02."."""
-    return SYSTEM_PROMPT.format(today=today.isoformat())
+EARLIER_HEADING = (
+    "Earlier in this conversation (use it only to understand what the new question refers "
+    'to, such as "she" or "that movie"; look every fact up again with the tools):'
+)
+
+
+def system_prompt(today: date, earlier: Sequence[ChatMessage] = ()) -> str:
+    """The system prompt with today's date, for example "Today's date is 2026-12-02.", and
+    after it a digest of the earlier turns: one "User:" and one "You:" line per turn.
+
+    Why a digest instead of the earlier messages themselves: sent as messages, the earlier
+    turns read as worked examples of a question answered straight away, with no tool call
+    in between (the tool calls aren't re-sent). By the third question qwen3:8b copied that
+    and stopped looking things up (12 of 15 conversation runs in the stage 4 baseline). As
+    a digest, every turn looks like the first question of a fresh chat.
+    """
+    prompt = SYSTEM_PROMPT.format(today=today.isoformat())
+    if not earlier:
+        return prompt
+    speaker = {"user": "User", "assistant": "You"}
+    lines = [f"{speaker[message.role]}: {message.content}" for message in earlier]
+    return "\n\n".join([prompt, EARLIER_HEADING + "\n" + "\n".join(lines)])
