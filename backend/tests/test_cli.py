@@ -1,12 +1,17 @@
 """The `mcu-guide` commands, run in-process against the test database and the fakes."""
 
+import json
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from mcu_guide import cli
+from mcu_guide.agent.model import ChatMessage, ChatModelError, ModelChunk
 from mcu_guide.cli import main
 from mcu_guide.config import Settings, get_settings
 from mcu_guide.db.models import WikiChunk
@@ -277,3 +282,214 @@ def test_cli_chat_answers_with_tools_against_the_test_database(
     assert "[title:movie:2]" in out
     # The system prompt carries the real date, from date.today().
     assert "Today's date is " in model.calls[0].messages[0].content
+
+
+EVAL_QUESTIONS = """\
+today: 2026-12-02
+questions:
+  - id: falcon-year
+    question: When did Copper Falcon Returns come out?
+    category: lookup
+    origin: claude
+    facts: ["2010"]
+  - id: falcon-again
+    question: And in which year did Copper Falcon Returns come out?
+    category: multi_step
+    origin: claude
+    facts: ["2010"]
+"""
+
+
+def use_eval_fakes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    make: Callable[[int | None], FakeChatModel],
+) -> list[tuple[str, float | None, int | None]]:
+    """The test database, a fake embedder, and `make(seed)` as the chat model. Returns the
+    (model name, temperature, seed) of every model the eval asked for."""
+    monkeypatch.setenv("DATABASE_URL", get_settings().test_database_url)
+    monkeypatch.setattr(cli, "EVAL_RESULTS_DIR", tmp_path / "results")
+    monkeypatch.setattr(cli, "build_embedder", lambda settings: FakeEmbedder(dimensions=3))
+    asked: list[tuple[str, float | None, int | None]] = []
+
+    def fake_build_chat_model(
+        settings: Settings, temperature: float | None = None, seed: int | None = None
+    ) -> FakeChatModel:
+        asked.append((settings.chat_model, temperature, seed))
+        return make(seed)
+
+    monkeypatch.setattr(cli, "build_chat_model", fake_build_chat_model)
+    return asked
+
+
+def question_file(tmp_path: Path, text: str = EVAL_QUESTIONS) -> str:
+    path = tmp_path / "questions.yaml"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def saved_runs(tmp_path: Path) -> list[dict[str, Any]]:
+    [path] = (tmp_path / "results").glob("*.json")
+    runs: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))["runs"]
+    return runs
+
+
+def answers_with_a_tool(seed: int | None) -> FakeChatModel:
+    """Looks the title up for each of the two questions, then answers."""
+    look_up = call_tool("get_title", title="Copper Falcon Returns")
+    return FakeChatModel([look_up, FakeReply("In 2010."), look_up, FakeReply("In 2010.")])
+
+
+def test_cli_eval_runs_questions_prints_report_and_saves_json(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_catalog(session_factory)
+    asked = use_eval_fakes(monkeypatch, tmp_path, answers_with_a_tool)
+    arguments = ["--questions", question_file(tmp_path), "--model", "fake-model"]
+    assert main(["eval", *arguments, "--repeat", "2", "--temperature", "0"]) == 0
+    assert asked == [("fake-model", 0.0, 1), ("fake-model", 0.0, 2)]
+    out = capsys.readouterr().out
+    assert "[1/4] falcon-year (seed 1): pass, 1 calls" in out
+    assert "MCU Guide eval: fake-model, temperature: 0.0, seeds 1-2" in out
+    assert "Categories" in out
+    assert "Full results: " in out
+    runs = saved_runs(tmp_path)
+    assert [(run["id"], run["seed"], run["passed"]) for run in runs] == [
+        ("falcon-year", 1, True),
+        ("falcon-again", 1, True),
+        ("falcon-year", 2, True),
+        ("falcon-again", 2, True),
+    ]
+    assert '"ref":"title:movie:2"' in runs[0]["record"]["steps"][0]["result"]
+
+
+def test_cli_eval_picks_questions_by_category_and_shows_answers(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_catalog(session_factory)
+    use_eval_fakes(monkeypatch, tmp_path, answers_with_a_tool)
+    arguments = ["--questions", question_file(tmp_path), "--category", "multi_step"]
+    assert main(["eval", *arguments, "--show-answers"]) == 0
+    out = capsys.readouterr().out
+    assert '· get_title {"title":"Copper Falcon Returns"}' in out
+    assert "  answer: In 2010." in out
+    assert "not judged (only 1 of the file's 2 questions ran)" in out
+    assert [run["id"] for run in saved_runs(tmp_path)] == ["falcon-again"]
+
+
+def test_cli_eval_records_model_errors_and_still_reports(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_catalog(session_factory)
+    error = ChatModelError("Ollama is not reachable")
+    use_eval_fakes(monkeypatch, tmp_path, lambda seed: FakeChatModel([], fail=error))
+    assert main(["eval", "--questions", question_file(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "2 runs failed with a model error (counted as fails; see Errors)" in out
+    assert "\nErrors\n  falcon-year seed 1: Ollama is not reachable\n" in out
+    assert [run["passed"] for run in saved_runs(tmp_path)] == [False, False]
+
+
+@dataclass
+class StoppedModel(FakeChatModel):
+    """A model during whose first request Ctrl-C is pressed."""
+
+    def stream_chat(
+        self, messages: Sequence[ChatMessage], tools: Sequence[Mapping[str, Any]]
+    ) -> Iterator[ModelChunk]:
+        raise KeyboardInterrupt
+
+
+def test_cli_eval_stopped_with_ctrl_c_reports_what_finished(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_catalog(session_factory)
+
+    def make(seed: int | None) -> FakeChatModel:
+        return answers_with_a_tool(seed) if seed == 1 else StoppedModel([])
+
+    use_eval_fakes(monkeypatch, tmp_path, make)
+    assert main(["eval", "--questions", question_file(tmp_path), "--repeat", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "(stopped: 2 of 4 runs finished)" in out
+    assert "2 questions x 2 seeds = 2 of 4 runs (stopped early)" in out
+    assert len(saved_runs(tmp_path)) == 2
+
+
+@dataclass
+class BrokenModel(FakeChatModel):
+    """A model that fails with an unexpected error (a bug, not a ChatModelError)."""
+
+    def stream_chat(
+        self, messages: Sequence[ChatMessage], tools: Sequence[Mapping[str, Any]]
+    ) -> Iterator[ModelChunk]:
+        raise RuntimeError("something broke")
+
+
+def test_cli_eval_keeps_finished_runs_when_an_unexpected_error_stops_it(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    session_factory: sessionmaker[Session],
+) -> None:
+    seed_catalog(session_factory)
+
+    def make(seed: int | None) -> FakeChatModel:
+        return answers_with_a_tool(seed) if seed == 1 else BrokenModel([])
+
+    use_eval_fakes(monkeypatch, tmp_path, make)
+    # The error still stops the eval loudly, but only after the report and the JSON.
+    with pytest.raises(RuntimeError, match="something broke"):
+        main(["eval", "--questions", question_file(tmp_path), "--repeat", "2"])
+    captured = capsys.readouterr()
+    assert "(stopped by an unexpected error: 2 of 4 runs finished)" in captured.err
+    assert "2 questions x 2 seeds = 2 of 4 runs (stopped early)" in captured.out
+    assert len(saved_runs(tmp_path)) == 2
+
+
+@pytest.mark.parametrize(
+    ("options", "problem"),
+    [
+        (
+            ["--question", "nope"],
+            "Unknown question id: nope. The ids are: falcon-year, falcon-again",
+        ),
+        (
+            ["--question", "falcon-year", "--category", "plot"],
+            "No question matches",
+        ),
+        (["--repeat", "0"], "--repeat must be 1 or more"),
+    ],
+)
+def test_cli_eval_refuses_a_selection_it_cannot_run(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    options: list[str],
+    problem: str,
+) -> None:
+    asked = use_eval_fakes(monkeypatch, tmp_path, answers_with_a_tool)
+    assert main(["eval", "--questions", question_file(tmp_path), *options]) == 1
+    assert problem in capsys.readouterr().err
+    assert asked == []
+
+
+def test_cli_eval_reports_a_broken_question_file(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    use_eval_fakes(monkeypatch, tmp_path, answers_with_a_tool)
+    broken = EVAL_QUESTIONS.replace("category: lookup", "category: trivia")
+    assert main(["eval", "--questions", question_file(tmp_path, broken)]) == 1
+    assert "falcon-year: category: " in capsys.readouterr().err

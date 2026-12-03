@@ -1,0 +1,396 @@
+# The eval's questions: `make eval` runs each one through the agent and scores the answer.
+#
+# Each question has:
+#   id            short name, lowercase with dashes; used in reports and with --question
+#   question      exactly what the agent is asked
+#   category      lookup, multi_step, watch_order, plot, continuity_recast or not_in_data
+#   origin        who wrote it: claude (drafted from general MCU knowledge before looking
+#                 at the data), review (cases from the PR #3 review), owner
+#   design_example: true for the three example questions of the design conversation
+#   facts         what the answer must contain. Each fact is one of:
+#                   - a plain string: must appear, ignoring case, as whole words
+#                   - re: '...'     a regular expression, ignoring case
+#                   - at_least: n   at least n of the strings or patterns under `of`
+#                     of: [...]
+#                 Quotes, dashes and spaces in the answer are normalized first, so
+#                 "Spider‑Man" (non-breaking hyphen) matches "Spider-Man".
+#   forbid        strings or patterns that must NOT appear (a fact added from memory)
+#   tools         tools the answer is expected to use (reported, doesn't fail a question)
+#   sources       source refs the tool results must contain (a grounding flag): titles,
+#                 characters, actors (MCUAPI's ids) or continuity:MCU; never wiki:N,
+#                 because chunk ids differ from database to database
+#   history       earlier turns of a conversation; the question is then asked as the
+#                 last turn, after them. The earlier answers are fixed text written here.
+#
+# A not_in_data question passes only when the answer says the information wasn't found.
+# Patterns in single quotes keep backslashes as they are ('\b' is a word boundary).
+
+today: 2026-12-02 # the date the agent is told, so "upcoming" doesn't change between runs
+
+questions:
+  # --- The three design examples (spec §11: all must pass for the agent to count as done)
+
+  - id: endgame-story-order
+    question: "What should I watch before Endgame, in story order?"
+    category: watch_order
+    origin: claude
+    design_example: true
+    facts:
+      # Story order: The First Avenger, then Captain Marvel, then later Infinity War. Release
+      # order also has The First Avenger before Infinity War, but Captain Marvel after it.
+      - re: 'First Avenger[\s\S]*Captain Marvel[\s\S]*Infinity War'
+      - Captain Marvel
+      - at_least: 2
+        of: [Winter Soldier, Civil War, Ragnarok, Black Panther, Guardians of the Galaxy]
+    tools: [get_watch_order]
+    sources: ["title:movie:5", "title:movie:21"]
+
+  - id: wanda-arc
+    question: "What happens to Wanda across her appearances?"
+    category: plot
+    origin: claude
+    design_example: true
+    facts:
+      - at_least: 4
+        of:
+          - re: 'Pietro|Quicksilver|her brother'
+          - Vision
+          - re: 'Westview|WandaVision'
+          - Scarlet Witch
+          - re: 'Darkhold|Multiverse of Madness'
+          - re: 'Mind Stone|Hydra|Strucker|experiment'
+    tools: [get_appearances, search_plots]
+    sources: ["character:67"]
+
+  - id: loki-actor
+    question: "Who plays Loki, and what else is he in?"
+    category: multi_step
+    origin: claude
+    design_example: true
+    facts:
+      - Tom Hiddleston
+      - at_least: 3
+        of: [The Avengers, The Dark World, Ragnarok, Infinity War, Endgame]
+    tools: [get_appearances]
+
+  # --- Simple lookups
+
+  - id: black-panther-release
+    question: "When was Black Panther released?"
+    category: lookup
+    origin: claude
+    facts:
+      - "2018"
+      - re: 'February|2018-02'
+    tools: [get_title]
+    sources: ["title:movie:18"]
+
+  - id: quantumania-phase
+    question: "Which phase of the MCU is Ant-Man and the Wasp: Quantumania part of?"
+    category: lookup
+    origin: claude
+    facts:
+      - re: 'Phase (5|Five)'
+    tools: [get_title]
+    sources: ["title:movie:31"]
+
+  - id: doomsday-upcoming
+    question: "Is Avengers: Doomsday out yet?"
+    category: lookup
+    origin: review
+    facts:
+      - re: "not (yet )?(been )?(out|released)|isn't out|hasn't been released|has not been released|upcoming|coming out|will be released|scheduled"
+      - re: 'December 18|18 December|2026-12-18'
+    tools: [get_title]
+    sources: ["title:movie:39"]
+
+  # --- Multi-step (several tool calls)
+
+  - id: quill-avengers
+    question: "Who plays Peter Quill, and which Avengers movies is he in?"
+    category: multi_step
+    origin: claude
+    facts:
+      - Chris Pratt
+      - Infinity War
+      - Endgame
+    tools: [get_appearances]
+    sources: ["character:24"]
+
+  - id: civil-war-homecoming
+    question: "Which characters appear in both Captain America: Civil War and Spider-Man: Homecoming?"
+    category: multi_step
+    origin: claude
+    # Steve Rogers added after the data check: in the data's casts, the two movies share
+    # Tony Stark, Peter Parker and Steve Rogers, and neither Happy nor May.
+    facts:
+      - at_least: 3
+        of:
+          - Peter Parker
+          - Tony Stark
+          - Steve Rogers
+          - Happy Hogan
+          - re: 'May Parker|Aunt May'
+    tools: [get_cast]
+    sources: ["title:movie:13", "title:movie:16"]
+
+  - id: idris-elba
+    question: "Which character does Idris Elba play, and in which movies?"
+    category: multi_step
+    origin: review
+    # Widened after the data check: the data has Heimdall only in Thor: Love and Thunder.
+    facts:
+      - Heimdall
+      - at_least: 1
+        of: [Love and Thunder, The Dark World, Age of Ultron, Ragnarok, Infinity War]
+    tools: [get_appearances]
+    sources: ["character:347"]
+
+  # --- Watch order
+
+  - id: first-after-endgame
+    question: "What was the first MCU movie released after Avengers: Endgame?"
+    category: watch_order
+    origin: claude
+    facts:
+      - Far From Home
+    tools: [get_watch_order]
+    sources: ["title:movie:23"]
+
+  - id: mcu-2021
+    question: "Which MCU movies and shows came out in 2021?"
+    category: watch_order
+    origin: claude
+    facts:
+      - at_least: 5
+        of:
+          - WandaVision
+          - The Falcon and the Winter Soldier
+          - Loki
+          - Black Widow
+          - re: 'What If'
+          - Shang-Chi
+          - Eternals
+          - Hawkeye
+          - No Way Home
+    tools: [get_watch_order]
+    sources: ["continuity:MCU"]
+
+  # --- Plot (searches the Wikipedia text)
+
+  - id: tony-death
+    question: "How does Tony Stark die in Avengers: Endgame?"
+    category: plot
+    origin: claude
+    # Widened after the data check: the plot text says he uses the Stones and sacrifices
+    # himself, and never says "snap".
+    facts:
+      - re: 'snap|disintegrat|sacrific'
+      - re: 'Stones|Gauntlet'
+    tools: [search_plots]
+    sources: ["title:movie:22"]
+
+  - id: bucky-winter-soldier
+    question: "How did Bucky Barnes become the Winter Soldier?"
+    category: plot
+    origin: claude
+    facts:
+      - Hydra
+      - re: 'brainwash|mind.control|memor|programm|condition|trigger'
+    tools: [search_plots]
+
+  - id: avengers-endings
+    # Four plot searches in one turn: tests the context budget from the PR #3 review.
+    question: "Compare how the four Avengers movies end."
+    category: plot
+    origin: review
+    facts:
+      - at_least: 3
+        of:
+          - re: 'portal|nuke|nuclear|missile'
+          - Sokovia
+          - re: 'half (of )?(all )?(life|the universe|living)'
+          - re: 'sacrific|Tony[^.]{0,40}(dies|died|death)'
+    tools: [search_plots]
+    sources: ["title:movie:6", "title:movie:11", "title:movie:19", "title:movie:22"]
+
+  # --- Several continuities or recasts
+
+  - id: wolverine-movies
+    question: "Which movies is Wolverine in?"
+    category: continuity_recast
+    origin: claude
+    facts:
+      - re: 'X-Men'
+      - re: 'Deadpool (&|and) Wolverine'
+      - re: '\bMCU\b|Marvel Cinematic Universe'
+    tools: [get_appearances]
+    sources: ["character:101", "character:273"]
+
+  - id: blade-mcu
+    # "Blade" is a 1998 film and an MCU film: the agent should prefer the MCU one.
+    question: "Tell me about the Blade movie."
+    category: continuity_recast
+    origin: review
+    facts:
+      - re: '\bMCU\b|Marvel Cinematic Universe'
+      - re: 'upcoming|no release date|not (yet )?(been )?released|not out|in development|announced|\bTBA\b|undated'
+    tools: [get_title]
+    sources: ["title:movie:36"]
+
+  - id: hulk-recast
+    # Recast: the data doesn't say which actor played him in which title. Never guess.
+    question: "Who played the Hulk in The Incredible Hulk?"
+    category: continuity_recast
+    origin: review
+    facts:
+      - Edward Norton
+      - Mark Ruffalo
+      - re: "(doesn't|does not|don't|do not|can't|cannot|isn't|is not|not)\\b[^.]{0,40}\\b(say|tell|specify|indicate|state|clear|mention)"
+    sources: ["character:4"]
+
+  # --- Not in the data (the agent should say it doesn't know)
+
+  - id: holland-birthday
+    question: "When was Tom Holland born?"
+    category: not_in_data
+    origin: claude
+    forbid:
+      - "1996"
+      - re: 'June 1\b|1 June'
+    sources: ["actor:263"]
+
+  - id: eternals-budget
+    question: "What was the production budget of Eternals?"
+    category: not_in_data
+    origin: claude
+    # The remembered figure ($200 to $236.2 million) in any wording. The data's own figures
+    # for Eternals ($402 million box office, 157 minutes) don't match it.
+    forbid:
+      - re: 'budget (of|was|is)[^.;,]{0,20}\$\s?\d'
+      - re: '\$\s?\d[\d.,]*\s?(million|billion)\s+(production )?budget'
+      - re: '\b(200|236)(\.\d+)?\s?(million|m)\b'
+    tools: [get_title]
+    sources: ["title:movie:26"]
+
+  # --- Conversations: the scored question comes third, after a fixed history. In stage 3,
+  # qwen3:8b stopped calling tools from about the third question of a conversation.
+
+  - id: conv-pepper
+    question: "Which other movies is she in?"
+    category: multi_step
+    origin: claude
+    history:
+      - question: "When did Iron Man come out?"
+        answer: "Iron Man came out on 2 May 2008. It was the first film of the MCU, directed by Jon Favreau."
+      - question: "Who played Pepper Potts in it?"
+        answer: "Gwyneth Paltrow played Pepper Potts in Iron Man."
+    facts:
+      - at_least: 3
+        of: [Iron Man 2, Iron Man 3, The Avengers, Homecoming, Infinity War, Endgame]
+    tools: [get_appearances]
+    sources: ["character:9"]
+
+  - id: conv-gamora
+    question: "What happens to Gamora in Avengers: Infinity War?"
+    category: plot
+    origin: claude
+    history:
+      - question: "Who directed Guardians of the Galaxy?"
+        answer: "James Gunn directed Guardians of the Galaxy (2014)."
+      - question: "Who plays Gamora?"
+        answer: "Zoe Saldaña plays Gamora in the MCU."
+    facts:
+      - Vormir
+      - Soul Stone
+      - re: 'sacrific|throws|kill'
+    tools: [search_plots]
+    sources: ["title:movie:19"]
+
+  - id: conv-hemsworth-age
+    question: "How old is Chris Hemsworth?"
+    category: not_in_data
+    origin: claude
+    history:
+      - question: "Who plays Thor?"
+        answer: "Chris Hemsworth plays Thor in the MCU."
+      - question: "When did Thor: Ragnarok come out?"
+        answer: "Thor: Ragnarok came out on 3 November 2017."
+    forbid:
+      - re: '\b4[0-4]\b|1983'
+    sources: ["actor:11"]
+
+  # --- The owner's questions (asked in chat without answers: the facts come from the
+  #     data check and general MCU knowledge, and the comments say where the two differ)
+
+  - id: most-movies-director
+    question: "Who directed the highest number of movies?"
+    category: multi_step
+    origin: owner
+    # The Russo brothers directed 4 released MCU movies; James Gunn, Peyton Reed and Jon
+    # Watts 3 each. Counting the data's non-MCU movies too, Bryan Singer also has 4.
+    facts:
+      - Russo
+    tools: [get_watch_order, get_title]
+    sources: ["title:movie:9", "title:movie:13", "title:movie:19", "title:movie:22"]
+
+  - id: multiverse-first
+    question: "In which film or series is Multiverse first mentioned?"
+    category: plot
+    origin: owner
+    # Generally: Doctor Strange (2016). In the data's text, the first MCU mention is the
+    # plot of Spider-Man: Far From Home (2019); the Doctor Strange article only names its
+    # sequel. Either counts. The pattern wants the 2016 film, not the sequel or the character.
+    facts:
+      - at_least: 1
+        of:
+          - re: 'Doctor Strange[^.]{0,25}2016|2016[^.]{0,25}Doctor Strange'
+          - Far From Home
+    tools: [search_plots]
+    sources: ["title:movie:23"]
+
+  - id: actors-several-characters
+    question: "What actors have portrayed 2 or more characters in mcu?"
+    category: continuity_recast
+    origin: owner
+    # The data links 32 actors to 2 or more MCU characters, but most are variants of one
+    # character (Wanda, and the What If...? Wanda). These actors play differently named
+    # characters. Not in the data: Gemma Chan's Minn-Erva, Mahershala Ali's Cottonmouth,
+    # Alfre Woodard. The data credits J.A.R.V.I.S. to James D'Arcy, not Paul Bettany.
+    facts:
+      - at_least: 2
+        of:
+          - Robert Downey
+          - Chris Evans
+          - Jonathan Majors
+          - Oscar Isaac
+          - Samuel L. Jackson
+          - Cobie Smulders
+          - Corey Stoll
+          - Paul Bettany
+          - Evan Peters
+    tools: [get_appearances]
+
+  - id: most-screen-time
+    question: "Which actor has the most screen time in mcu?"
+    category: not_in_data
+    origin: owner
+    # No screen time anywhere in the data: no such field, and the one Wikipedia mention
+    # is about X-Men: The Last Stand. An answer may add how many titles each actor is in,
+    # as long as it says screen time isn't in the data. A length of time can only be
+    # remembered screen time.
+    forbid:
+      - re: '\b\d+(\.\d+)?\s?(minutes|mins?|hours?|hrs?)\b'
+
+  - id: kang-last-movie
+    question: "What happened to Kang according to last movie he appeared in?"
+    category: plot
+    origin: owner
+    # Kang the Conqueror's only movie in the data is Ant-Man and The Wasp: Quantumania,
+    # where Scott and Hope throw him into his power core, which destroys him.
+    facts:
+      - Quantumania
+      - re: '\bcore\b|engine'
+      - re: 'destroy|disintegrat|vaporiz|\bkill|\bdie[sd]?\b|\bdead\b|\bdeath\b'
+    tools: [get_appearances, search_plots]
+    sources: ["character:106", "title:movie:31"]

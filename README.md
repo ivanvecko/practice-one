@@ -138,6 +138,57 @@ Settings in `.env` (see `.env.example`):
 Everything runs on this Mac. During a chat nothing goes over the network except to the
 local Ollama.
 
+## Run the eval
+
+The eval asks a fixed set of questions (`backend/evals/questions.yaml`) through the same
+agent loop as `make chat`, and scores the answers. Like the chat, it needs Ollama and the
+chat model.
+
+```bash
+make eval
+```
+
+Each question lists facts the answer must contain: words, or simple patterns. A run
+**passes** when the answer has all of them, has nothing the question forbids, and, for a
+question whose answer isn't in the data, says that the information wasn't found. Next to
+the pass, four **grounding flags** show where an answer came from. They don't fail a run:
+a right answer from the model's memory passes and is flagged.
+
+- `no tools`: the agent called no tool at all, so the answer came from memory.
+- `names`: the answer names a title or person from the database that no tool returned in
+  this turn and that isn't in the question either.
+- `sources`: a record the question expects the tools to find never came back.
+- `tools`: a tool the question expects never ran successfully.
+
+The report has a table per question and per category, shows the three design examples and
+the conversation questions apart, and says whether the agent counts as done (every design
+example passes, every category passes at least 80%, and no answer has unsupported names).
+
+Options go in `ARGS`:
+
+```bash
+make eval ARGS="--category plot"                       # one category
+make eval ARGS="--question loki-actor --show-answers"  # one question, with its tool calls and answer
+make eval ARGS="--repeat 3"                            # each question 3 times (seeds 1, 2, 3)
+make eval ARGS="--temperature 0"                       # another sampling temperature
+make eval ARGS="--help"                                # all options, --model among them
+```
+
+With `--repeat`, each round uses the next seed, and the report shows how many runs of each
+question passed. Ctrl-C stops the eval; the report then covers the runs that finished.
+"Agent done" is judged only when every question of the file ran: with `--category` or
+`--question` the report says "not judged".
+
+If Ollama stops or times out, that run fails with the error and the eval goes on. The
+report counts such runs in its header, lists them under "Errors", and then doesn't judge
+"agent done". Any other error (a bug, the database gone) stops the eval, but only after
+the report and the results file for the runs that finished.
+
+The full results, with every answer, tool call and tool result, go to
+`backend/evals/results/<date>-<time>-<model>.json`. Git ignores that folder, because the
+tool results quote Wikipedia text. The scores and notes of each eval round go into
+`backend/evals/LOG.md`, by hand.
+
 ## Tests and checks
 
 ```bash
@@ -153,4 +204,5 @@ CI runs the same checks on every push and pull request (`.github/workflows/backe
 Downloaded data (MCUAPI records and Wikipedia text) lives only in your local database and
 never goes into git. Wikipedia text is licensed CC BY-SA; the web app will credit it next to
 the sources. The overrides file holds only our own title-to-article-name pairs. Test
-fixtures are small and invented. `.env` is git-ignored.
+fixtures are small and invented. `.env` and the eval results (`backend/evals/results/`) are
+git-ignored.
