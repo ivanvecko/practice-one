@@ -54,6 +54,7 @@ from mcu_guide.services.plots import embedded_chunk_count, search_plots, titles_
 from mcu_guide.services.refs import ChunkRef, continuity_ref, format_ref
 from mcu_guide.services.summaries import ActorSummary, CharacterSummary, Summary, TitleSummary
 from mcu_guide.services.titles import (
+    WATCH_LIMIT,
     WatchOrder,
     find_continuity,
     title_cast,
@@ -142,8 +143,16 @@ class WatchOrderArgs(ToolArgs):
     order: Literal["release", "story"] = Field(
         default="release", description='"release" or "story".'
     )
-    after: str = Field(default="", description="Only titles after this one (a ref or exact title).")
-    before: str = Field(default="", description="Only titles before this one.")
+    after: str = Field(
+        default="",
+        description="Only titles after this one (a ref or exact title), "
+        "starting with the very next title.",
+    )
+    before: str = Field(
+        default="",
+        description="Only titles before this one (a ref or exact title), "
+        "ending with the title right before it.",
+    )
 
 
 class PlotArgs(ToolArgs):
@@ -185,7 +194,8 @@ _TOOLS: dict[str, tuple[str, type[ToolArgs]]] = {
     ),
     "get_watch_order": (
         "The titles of one continuity in release order or in story (chronological) order, "
-        "30 at a time. Use after or before to see other parts of the list.",
+        '30 at a time. A result with "earlier" or "later" has more titles on that side: '
+        "call again with its next_call to see them.",
         WatchOrderArgs,
     ),
     "search_plots": (
@@ -492,7 +502,7 @@ class Toolbox:
         order = WatchOrder(args.order)
         after = resolve_title(self._session, args.after).id if args.after else None
         before = resolve_title(self._session, args.before).id if args.before else None
-        found = watch_order(self._session, continuity, order, after, before)
+        found = watch_order(self._session, continuity, order, after, before, limit=WATCH_LIMIT)
 
         last = found.first + len(found.items) - 1
         payload = {
@@ -506,6 +516,7 @@ class Toolbox:
                 for index, title in enumerate(found.items)
             ],
             "not_placed": [self._title_item(title) for title in found.not_placed] or None,
+            **self._paging(continuity, order, found.items, found.first, found.total),
         }
         if found.items:
             where = f"titles {found.first}–{last} of {found.total}"
@@ -513,6 +524,32 @@ class Toolbox:
             where = f"no titles in that part of the list ({found.total} in all)"
         source = Source(continuity_ref(continuity), f"{continuity} titles in {order} order")
         return ToolResult(to_json(payload), f"{continuity} in {order} order: {where}", (source,))
+
+    @staticmethod
+    def _paging(
+        continuity: str, order: WatchOrder, items: list[TitleSummary], first: int, total: int
+    ) -> dict[str, Any]:
+        """How many titles lie before and after the window, each with the exact call that
+        shows them ("earlier", "later"). Nothing when the window holds the whole list.
+
+        In the stage 4 baseline, qwen3:8b read one 30-title window and stopped: asked what
+        to watch before Endgame in story order, it never asked for the 10 titles before its
+        window. A ready-made next call is easier for a small model than working out the
+        arguments itself. It repeats the continuity and the order, because a call without
+        them would fall back to the defaults (MCU, release order).
+        """
+        if not items:
+            return {}
+        paging: dict[str, Any] = {}
+        last = first + len(items) - 1
+        call = {"continuity": continuity, "order": order.value}
+        if first > 1:
+            before = format_ref(items[0].ref)
+            paging["earlier"] = {"titles": first - 1, "next_call": {**call, "before": before}}
+        if last < total:
+            after = format_ref(items[-1].ref)
+            paging["later"] = {"titles": total - last, "next_call": {**call, "after": after}}
+        return paging
 
     def _search_plots(self, args: PlotArgs) -> ToolResult:
         titles = [resolve_title(self._session, text) for text in args.titles]
