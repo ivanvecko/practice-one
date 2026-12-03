@@ -18,7 +18,7 @@ One turn goes like this:
 
 import math
 import time
-from collections.abc import Generator, Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date
 from typing import Any, Protocol
@@ -27,6 +27,7 @@ from mcu_guide.agent.events import AgentEvent, AnswerDelta, Source, ToolStep, Tu
 from mcu_guide.agent.model import ChatMessage, ChatModel, ToolCall
 from mcu_guide.agent.prompt import system_prompt
 from mcu_guide.agent.tools import ToolResult, to_json
+from mcu_guide.services.refs import find_refs, format_ref, parse_ref
 
 # Most questions need two or three rounds (find the ref, then look it up). Six leaves
 # room for a retry or two without letting a confused model loop for minutes.
@@ -54,6 +55,12 @@ NO_ROOM = "Left out: no room left in the model's context for this result."
 TOO_MANY_CALLS = (
     f"Not run: at most {MAX_CALLS_PER_ROUND} tool calls at a time. "
     "Ask for it again in the next round."
+)
+# A ref the model made up rather than read: in the stage 4 baseline, qwen3:8b guessed refs
+# such as "title:movie:3" for a film it had never looked up, and got another film's record.
+UNSEEN_REF = (
+    "Not run: {refs} didn't come from a tool result for this question. "
+    "Find the ref with search first, or pass the exact name."
 )
 INCOMPLETE_NOTE = "(This answer may be incomplete: I stopped after 6 rounds of tool calls.)"
 FULL_CONTEXT_NOTE = (
@@ -122,6 +129,9 @@ def run_turn(
     calls = 0
     prompt_tokens: int | None = None
     out_of_room = False  # a result was left out for lack of room, so no more tools run
+    # Every ref the model has read in this turn: in the question, or in a tool result that
+    # went into the prompt (errors included: an ambiguous name's error lists candidates).
+    seen_refs = set(find_refs(question))
     closing_note = to_json({"note": ANSWER_NOW, "question": question})
     # The most a prompt may hold, so the closing note and the reply still fit after it.
     room = model.context_tokens - model.reply_tokens - _tokens(closing_note)
@@ -147,10 +157,13 @@ def run_turn(
             prompt_size = prompt_tokens or 0
             for number, call in enumerate(reply.tool_calls, start=1):
                 call_started = time.monotonic()
+                unseen = _unseen_refs(call.arguments, seen_refs)
                 if number > MAX_CALLS_PER_ROUND:
                     result = _refused(TOO_MANY_CALLS)
                 elif out_of_room:
                     result = _refused(NO_ROOM)
+                elif unseen:
+                    result = _refused(UNSEEN_REF.format(refs=", ".join(unseen)))
                 else:
                     result = tools.run(call.name, call.arguments)
                     size = _tokens(result.content)
@@ -161,6 +174,7 @@ def run_turn(
                         prompt_size += size
                 calls += 1
                 messages.append(ChatMessage("tool", result.content, tool_name=call.name))
+                seen_refs |= find_refs(result.content)
                 for source in result.sources:
                     sources.setdefault(source.ref, source)
                 yield ToolStep(
@@ -215,6 +229,23 @@ def run_turn(
 def _refused(message: str) -> ToolResult:
     """A tool call the loop didn't run, or whose result it left out."""
     return ToolResult(to_json({"error": message}), f"error: {message}", ok=False)
+
+
+def _unseen_refs(arguments: Mapping[str, Any], seen: Set[str]) -> list[str]:
+    """The refs among a call's arguments that the model hasn't read in this turn, in order.
+
+    An argument counts when it is a ref, alone or in a list (search_plots's "titles"),
+    copied with or without brackets and quotes. Names are never refs, so they always pass.
+    """
+    values: list[Any] = []
+    for value in arguments.values():
+        values += value if isinstance(value, list) else [value]
+    unseen = []
+    for value in values:
+        ref = parse_ref(value) if isinstance(value, str) else None
+        if ref is not None and format_ref(ref) not in seen:
+            unseen.append(format_ref(ref))
+    return unseen
 
 
 def _tokens(text: str) -> int:

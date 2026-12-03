@@ -119,21 +119,21 @@ def test_answer_without_tools_streams_text_and_finishes() -> None:
 
 def test_tool_call_runs_and_its_result_goes_back_to_the_model() -> None:
     model = FakeChatModel(
-        [call_tool("get_title", title="title:movie:1"), FakeReply("It came out in 2008.")]
+        [call_tool("get_title", title="Copper Falcon"), FakeReply("It came out in 2008.")]
     )
     events = turn(model, "When did Copper Falcon come out?")
     [step] = steps(events)
     assert (step.round, step.tool, step.arguments, step.summary, step.ok) == (
         1,
         "get_title",
-        {"title": "title:movie:1"},
+        {"title": "Copper Falcon"},
         "Copper Falcon (2008 movie, MCU)",
         True,
     )
     assert step.duration_ms >= 0
     second = model.calls[1].messages
     assert second[-2] == ChatMessage(
-        "assistant", "", (ToolCall("get_title", {"title": "title:movie:1"}),)
+        "assistant", "", (ToolCall("get_title", {"title": "Copper Falcon"}),)
     )
     assert second[-1] == ChatMessage("tool", '{"ref":"title:movie:1"}', tool_name="get_title")
     assert done(events).sources == (TITLE_SOURCE,)
@@ -143,9 +143,9 @@ def test_tool_call_runs_and_its_result_goes_back_to_the_model() -> None:
 
 def test_several_calls_in_one_round_run_in_order_and_sources_are_deduplicated() -> None:
     calls = (
-        ToolCall("get_title", {"title": "title:movie:1"}),
-        ToolCall("get_cast", {"title": "title:movie:1"}),
-        ToolCall("get_appearances", {"who": "character:1"}),
+        ToolCall("get_title", {"title": "Copper Falcon"}),
+        ToolCall("get_cast", {"title": "Copper Falcon"}),
+        ToolCall("get_appearances", {"who": "Mira Vale"}),
     )
     tools = ScriptedTools()
     events = turn(FakeChatModel([FakeReply(tool_calls=calls), FakeReply("Done.")]), tools=tools)
@@ -316,13 +316,119 @@ def test_empty_answer_gets_fallback_text() -> None:  # Review Focus 4
 def test_text_before_a_tool_call_is_shown_but_not_sent_back() -> None:
     model = FakeChatModel(
         [
-            FakeReply("Let me check.", (ToolCall("get_title", {"title": "title:movie:1"}),)),
+            FakeReply("Let me check.", (ToolCall("get_title", {"title": "Copper Falcon"}),)),
             FakeReply("Done now."),
         ]
     )
     events = turn(model)
     assert answer_text(events) == done(events).answer == "Let me check.\n\nDone now."
     assert model.calls[1].messages[-2].content == ""
+
+
+@dataclass
+class ResultTools:
+    """Real tool definitions, and the result given here for each tool name."""
+
+    results: dict[str, ToolResult]
+    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    @property
+    def definitions(self) -> Sequence[Mapping[str, Any]]:
+        return TOOL_DEFINITIONS
+
+    def run(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
+        self.calls.append((name, dict(arguments)))
+        return self.results[name]
+
+
+FOUND_FALCON = ToolResult('{"matches":[{"ref":"title:movie:1"}]}', "1 match")
+FALCON_DETAILS = ToolResult('{"ref":"title:movie:1"}', TITLE_SOURCE.label, (TITLE_SOURCE,))
+NO_PASSAGES = ToolResult('{"passages":[]}', "no passages")
+
+
+def test_a_ref_the_model_has_not_seen_is_refused() -> None:
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    model = FakeChatModel([call_tool("get_title", title="title:movie:1"), FakeReply("Sorry.")])
+    [step] = steps(turn(model, tools=tools))
+    assert tools.calls == []
+    assert not step.ok
+    refusal = model.calls[1].messages[-1]
+    assert refusal.role == "tool"
+    assert "title:movie:1" in refusal.content and "search" in refusal.content
+
+
+def test_an_unseen_ref_inside_a_list_is_refused() -> None:
+    tools = ResultTools({"search_plots": NO_PASSAGES})
+    model = FakeChatModel(
+        [call_tool("search_plots", question="q", titles=["title:movie:9"]), FakeReply("No.")]
+    )
+    [step] = steps(turn(model, tools=tools))
+    assert tools.calls == [] and not step.ok
+    assert "title:movie:9" in model.calls[1].messages[-1].content
+
+
+def test_a_ref_from_an_earlier_result_is_accepted() -> None:
+    tools = ResultTools({"search": FOUND_FALCON, "get_title": FALCON_DETAILS})
+    model = FakeChatModel(
+        [
+            call_tool("search", query="falcon"),
+            call_tool("get_title", title="title:movie:1"),
+            FakeReply("2008."),
+        ]
+    )
+    events = turn(model, tools=tools)
+    assert [name for name, _ in tools.calls] == ["search", "get_title"]
+    assert all(step.ok for step in steps(events))
+
+
+def test_a_seen_ref_is_accepted_with_brackets_or_quotes() -> None:  # Review Focus 2
+    tools = ResultTools({"search": FOUND_FALCON, "search_plots": NO_PASSAGES})
+    model = FakeChatModel(
+        [
+            call_tool("search", query="falcon"),
+            call_tool("search_plots", question="q", titles=['["title:movie:1"]']),
+            FakeReply("Nothing."),
+        ]
+    )
+    turn(model, tools=tools)
+    assert [name for name, _ in tools.calls] == ["search", "search_plots"]
+
+
+def test_refs_in_an_error_result_count_as_seen() -> None:  # Review Focus 3
+    ambiguous = ToolResult(
+        '{"error":"Several titles match: title:movie:1 X, title:movie:2 Y"}',
+        "error: several titles match",
+        ok=False,
+    )
+    tools = ResultTools({"get_title": ambiguous})
+    model = FakeChatModel(
+        [
+            call_tool("get_title", title="Copper"),
+            call_tool("get_title", title="title:movie:2"),
+            FakeReply("Done."),
+        ]
+    )
+    turn(model, tools=tools)
+    assert tools.calls == [
+        ("get_title", {"title": "Copper"}),
+        ("get_title", {"title": "title:movie:2"}),
+    ]
+
+
+def test_names_are_never_refused() -> None:
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    turn(
+        FakeChatModel([call_tool("get_title", title="Copper Falcon"), FakeReply("2008.")]),
+        tools=tools,
+    )
+    assert tools.calls == [("get_title", {"title": "Copper Falcon"})]
+
+
+def test_a_ref_in_the_question_counts_as_seen() -> None:
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    model = FakeChatModel([call_tool("get_title", title="title:movie:1"), FakeReply("2008.")])
+    turn(model, "What is title:movie:1?", tools=tools)
+    assert tools.calls == [("get_title", {"title": "title:movie:1"})]
 
 
 def test_history_is_trimmed_and_old_tool_messages_are_dropped() -> None:
