@@ -99,6 +99,10 @@ def test_forbidden_lists_what_matched() -> None:
         "The tools returned no budget figure for Eternals.",
         "Screen time isn't something the MCU Guide tracks.",
         "I'm not able to answer that from the MCU Guide's data.",
+        # An adverb in between (found in stage 5, round 2; the owner agreed to the change):
+        "The budget for Eternals is not explicitly provided in the data.",
+        "His age isn't directly listed.",
+        "The budget is not specifically stated anywhere.",
     ],
 )
 def test_says_not_found(answer: str) -> None:
