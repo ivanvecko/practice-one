@@ -99,6 +99,8 @@ test-results/
 *.db
 data/raw/
 data/cache/
+# Eval results: every answer and tool result, so they quote Wikipedia text.
+backend/evals/results/
 tmp/
 temp/
 

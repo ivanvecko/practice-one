@@ -92,11 +92,23 @@ def to_ollama_message(message: ChatMessage) -> dict[str, Any]:
 class OllamaChatModel:
     """A model served by the local Ollama, streamed through the `ollama` library."""
 
-    def __init__(self, client: ollama.Client, model: str, num_ctx: int, think: bool) -> None:
+    def __init__(
+        self,
+        client: ollama.Client,
+        model: str,
+        num_ctx: int,
+        think: bool,
+        temperature: float | None = None,
+        seed: int | None = None,
+    ) -> None:
         self._client = client
         self._model = model
         self._num_ctx = num_ctx  # the context window, in tokens (Ollama's default is smaller)
         self._think = think  # qwen3's "thinking" mode: slower, and not needed for lookups
+        # For the eval, which pins them to make runs repeatable. The chat leaves both to
+        # the model (None), so its requests don't carry them at all.
+        self._temperature = temperature
+        self._seed = seed
 
     @property
     def name(self) -> str:
@@ -120,7 +132,7 @@ class OllamaChatModel:
                 tools=list(tools),
                 stream=True,
                 think=self._think,
-                options={"num_ctx": self._num_ctx, "num_predict": self.reply_tokens},
+                options=self._options(),
             )
             for part in parts:
                 yield _chunk(part)
@@ -144,6 +156,15 @@ class OllamaChatModel:
             ) from error
         except httpx.TransportError as error:  # for example a read timeout
             raise ChatModelError(f"The connection to Ollama failed: {error!r}") from error
+
+    def _options(self) -> dict[str, Any]:
+        options: dict[str, Any] = {"num_ctx": self._num_ctx, "num_predict": self.reply_tokens}
+        # `is not None`, not truthiness: temperature 0.0 is a setting, not "unset".
+        if self._temperature is not None:
+            options["temperature"] = self._temperature
+        if self._seed is not None:
+            options["seed"] = self._seed
+        return options
 
     def close(self) -> None:
         # The library leaves close() without type hints, which strict mypy flags.

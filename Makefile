@@ -7,7 +7,10 @@ PG_BIN ?= /opt/homebrew/opt/postgresql@18/bin
 
 DATABASES := mcu_guide mcu_guide_test
 
-.PHONY: db-setup migrate import wiki embed chat test check fmt
+# Extra options for `make eval`, for example: make eval ARGS="--category plot".
+ARGS ?=
+
+.PHONY: db-setup migrate import wiki embed chat eval test check fmt
 
 ## Create the main and the test database (skips any that already exist).
 db-setup:
@@ -38,6 +41,10 @@ embed:
 ## Ask the agent questions in the terminal (needs Ollama and the chat model: see README).
 chat:
 	cd backend && uv run mcu-guide chat
+
+## Run the eval: every question through the agent (needs Ollama). Options: make eval ARGS="--help".
+eval:
+	cd backend && uv run mcu-guide eval $(ARGS)
 
 ## Run the tests (they use the test database).
 test:

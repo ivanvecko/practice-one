@@ -6,13 +6,17 @@ pyproject.toml).
 - `embed`: only embed the chunks that still need it (for example after Ollama was down,
   or after changing EMBED_MODEL). Doesn't ask Wikipedia anything.
 - `chat`: ask the agent questions in the terminal (stage 3). Needs Ollama and CHAT_MODEL.
+- `eval`: ask the eval questions (`evals/questions.yaml`) through the same agent loop,
+  score the answers, and save the full results (stage 4). Needs Ollama.
 """
 
 import argparse
 import sys
 import time
-from collections.abc import Generator, Sequence
-from datetime import date
+from collections.abc import Generator, Iterator, Sequence
+from contextlib import contextmanager
+from datetime import date, datetime
+from pathlib import Path
 
 import httpx
 import ollama
@@ -28,11 +32,32 @@ from mcu_guide.config import Settings, get_settings
 from mcu_guide.db.base import make_engine, make_session_factory
 from mcu_guide.db.schema_version import schema_problem
 from mcu_guide.embeddings import Embedder, EmbeddingError, OllamaEmbedder
+from mcu_guide.evaluation.names import load_name_index
+from mcu_guide.evaluation.questions import (
+    CATEGORIES,
+    QUESTIONS_PATH,
+    Question,
+    QuestionFileError,
+    load_questions,
+)
+from mcu_guide.evaluation.report import (
+    EvalRun,
+    RunResult,
+    count,
+    progress_line,
+    render_report,
+    run_details,
+    save_results,
+)
+from mcu_guide.evaluation.run import run_eval
 from mcu_guide.importer.mcuapi_client import McuApiClient, McuApiError
 from mcu_guide.importer.run import MassDeleteError, run_import
 from mcu_guide.wiki.overrides import OVERRIDES_PATH, load_overrides
 from mcu_guide.wiki.run import embed_pending_chunks, run_wiki
 from mcu_guide.wiki.wikimedia_client import WikimediaClient, WikimediaError
+
+# backend/evals/results: git ignores it, because the results quote Wikipedia text.
+EVAL_RESULTS_DIR = QUESTIONS_PATH.parent / "results"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -51,6 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     commands.add_parser("embed", help="Embed the stored Wikipedia text that still needs it.")
     commands.add_parser("chat", help="Ask the MCU Guide agent questions in the terminal.")
+    add_eval_parser(commands)
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -63,6 +89,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return embed_command(settings)
         case "chat":
             return chat_command(settings)
+        case "eval":
+            return eval_command(settings, args)
         case _:
             parser.error(f"unknown command {args.command}")
 
@@ -203,13 +231,175 @@ def chat_command(settings: Settings) -> int:
         engine.dispose()
 
 
-def build_chat_model(settings: Settings) -> ChatModel:
+def add_eval_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = commands.add_parser(
+        "eval",
+        help="Ask the eval questions through the agent and score the answers.",
+        description="Asks every eval question through the agent (the same loop as `chat`), "
+        "scores the answers, prints a report and saves the full results as JSON.",
+    )
+    parser.add_argument(
+        "--questions",
+        type=Path,
+        default=QUESTIONS_PATH,
+        metavar="PATH",
+        help="The question file (default: evals/questions.yaml).",
+    )
+    parser.add_argument(
+        "--category", choices=CATEGORIES, help="Only the questions of this category."
+    )
+    parser.add_argument(
+        "--question",
+        action="append",
+        dest="question_ids",
+        metavar="ID",
+        help="Only this question. Repeat the option for more than one.",
+    )
+    parser.add_argument("--model", metavar="NAME", help="The chat model (default: CHAT_MODEL).")
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        metavar="T",
+        help="Sampling temperature, for example 0 (default: the model's own).",
+    )
+    parser.add_argument(
+        "--seed", type=int, default=1, metavar="S", help="The first run's seed (default: 1)."
+    )
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        metavar="N",
+        help="Ask every question N times, with seeds S, S+1, ... (default: 1).",
+    )
+    parser.add_argument(
+        "--show-answers",
+        action="store_true",
+        help="Print each run's tool calls and answer as it finishes.",
+    )
+
+
+def eval_command(settings: Settings, args: argparse.Namespace) -> int:
+    try:
+        question_set = load_questions(args.questions)
+    except QuestionFileError as error:
+        print(f"Can't use the question file. {error}", file=sys.stderr)
+        return 1
+    questions = choose_questions(question_set.questions, args.question_ids, args.category)
+    if questions is None:
+        return 1
+    if args.repeat < 1:
+        print("--repeat must be 1 or more.", file=sys.stderr)
+        return 1
+    seeds = tuple(range(args.seed, args.seed + args.repeat))
+    model_settings = settings.model_copy(update={"chat_model": args.model or settings.chat_model})
+
+    engine = make_engine(settings.database_url)
+    try:
+        if not schema_is_current(engine):
+            return 1
+        session_factory = make_session_factory(engine)
+        with session_factory() as session:
+            names = load_name_index(session)
+        embedder = build_embedder(settings)
+
+        def make_model(seed: int) -> ChatModel:
+            return build_chat_model(model_settings, temperature=args.temperature, seed=seed)
+
+        @contextmanager
+        def open_tools() -> Iterator[Toolbox]:
+            # Each question reads through its own session, as each chat turn does.
+            with session_factory() as session:
+                yield Toolbox(session, embedder, question_set.today)
+
+        started_at = datetime.now()
+        total = len(questions) * len(seeds)
+        print(
+            f"Asking {count(len(questions), 'question')} x {count(len(seeds), 'seed')} with "
+            f"{model_settings.chat_model}. Ctrl-C stops and reports what finished.",
+            flush=True,
+        )
+        results: list[RunResult] = []
+        unexpected: Exception | None = None
+        try:
+            for result in run_eval(
+                questions, question_set.today, seeds, make_model, open_tools, names
+            ):
+                results.append(result)
+                print(progress_line(result, len(results), total), flush=True)
+                if args.show_answers:
+                    print(run_details(result), flush=True)
+        except KeyboardInterrupt:
+            print(f"(stopped: {len(results)} of {total} runs finished)")
+        except Exception as error:
+            # A bug or a database error (a model error is recorded on its run instead).
+            # Keep what finished, then raise it again below, after the report.
+            unexpected = error
+            print(
+                f"(stopped by an unexpected error: {len(results)} of {total} runs finished)",
+                file=sys.stderr,
+            )
+        finally:
+            embedder.close()
+    finally:
+        engine.dispose()
+
+    run = EvalRun(
+        model=model_settings.chat_model,
+        temperature=args.temperature,
+        seeds=seeds,
+        today=question_set.today,
+        started_at=started_at,
+        questions_file=str(args.questions),
+        question_count=len(questions),
+        results=tuple(results),
+    )
+    print()
+    print(render_report(run), end="")
+    print(f"Full results: {save_results(run, EVAL_RESULTS_DIR)}")
+    if unexpected is not None:
+        raise unexpected  # stop loudly, with the full traceback
+    return 0
+
+
+def choose_questions(
+    questions: Sequence[Question], ids: Sequence[str] | None, category: str | None
+) -> list[Question] | None:
+    """The questions `--question` and `--category` pick (all when neither is given), or
+    None after saying on stderr why there are none."""
+    known = [question.id for question in questions]
+    unknown = [question_id for question_id in ids or () if question_id not in known]
+    if unknown:
+        print(
+            f"Unknown question id: {', '.join(unknown)}. The ids are: {', '.join(known)}",
+            file=sys.stderr,
+        )
+        return None
+    chosen = [
+        question
+        for question in questions
+        if (not ids or question.id in ids) and (category is None or question.category == category)
+    ]
+    if not chosen:
+        print("No question matches both --question and --category.", file=sys.stderr)
+        return None
+    return chosen
+
+
+def build_chat_model(
+    settings: Settings, temperature: float | None = None, seed: int | None = None
+) -> ChatModel:
     """The real Ollama chat model. The tests replace this function. The long timeout is
     for the first question, which waits while Ollama loads the model (about 5 GB) into
-    memory."""
+    memory. The chat leaves `temperature` and `seed` to the model; the eval sets them."""
     client = ollama.Client(host=settings.ollama_base_url, timeout=300.0)
     return OllamaChatModel(
-        client, settings.chat_model, num_ctx=settings.chat_num_ctx, think=settings.chat_think
+        client,
+        settings.chat_model,
+        num_ctx=settings.chat_num_ctx,
+        think=settings.chat_think,
+        temperature=temperature,
+        seed=seed,
     )
 
 

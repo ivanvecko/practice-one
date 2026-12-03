@@ -98,6 +98,27 @@ def test_stream_chat_sends_model_messages_tools_think_and_options() -> None:
     assert model.name == "qwen3:8b"
 
 
+def test_sampling_options_are_sent_only_when_set() -> None:
+    # The eval pins sampling to make runs repeatable. Temperature 0.0 is a real setting,
+    # so it must be sent, not dropped as "empty". The chat sets neither (test above).
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return ndjson(DONE)
+
+    client = ollama.Client(host="http://ollama.test", transport=httpx.MockTransport(handler))
+    model = OllamaChatModel(client, "qwen3:8b", num_ctx=12288, think=False, temperature=0.0, seed=7)
+    list(model.stream_chat(HISTORY, []))
+    [body] = bodies
+    assert body["options"] == {
+        "num_ctx": 12288,
+        "num_predict": MAX_ANSWER_TOKENS,
+        "temperature": 0.0,
+        "seed": 7,
+    }
+
+
 def test_with_thinking_on_a_reply_may_also_hold_the_thinking() -> None:
     limits: list[int] = []
 
