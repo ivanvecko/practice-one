@@ -350,7 +350,7 @@ def test_the_check_happens_only_once() -> None:
     assert len(model.calls) == 2
 
 
-def test_a_first_reply_with_tools_is_not_held_back() -> None:
+def test_a_first_reply_with_tools_shows_its_text_before_the_tool_runs() -> None:
     model = FakeChatModel(
         [
             FakeReply("Let me check.", (ToolCall("get_title", {"title": "Copper Falcon"}),)),
@@ -359,6 +359,7 @@ def test_a_first_reply_with_tools_is_not_held_back() -> None:
     )
     events = turn(model)
     # Its text comes in the pieces the model sent, before the tool runs, and no check.
+    # (It is held until the reply is complete; a fake streams at once, so that can't show.)
     kinds = [
         event.text if isinstance(event, AnswerDelta) else type(event).__name__ for event in events
     ]
@@ -406,6 +407,23 @@ def test_an_unseen_ref_inside_a_list_is_refused() -> None:
     [step] = steps(turn(model, tools=tools))
     assert tools.calls == [] and not step.ok
     assert "title:movie:9" in model.calls[1].messages[-1].content
+
+
+def test_a_refused_ref_stays_unseen() -> None:
+    # The refusal names the guessed ref. That doesn't make it a ref a tool gave: a retry,
+    # in the same reply or the next one, is refused too (found by the stage 5 review).
+    tools = ResultTools({"get_title": FALCON_DETAILS, "get_cast": FALCON_DETAILS})
+    guess = ToolCall("get_title", {"title": "title:movie:3"})
+    model = FakeChatModel(
+        [
+            FakeReply(tool_calls=(guess, ToolCall("get_cast", {"title": "title:movie:3"}))),
+            FakeReply(tool_calls=(guess,)),
+            FakeReply("Sorry."),
+        ]
+    )
+    events = turn(model, tools=tools)
+    assert tools.calls == []
+    assert [step.ok for step in steps(events)] == [False, False, False]
 
 
 def test_a_ref_from_an_earlier_result_is_accepted() -> None:

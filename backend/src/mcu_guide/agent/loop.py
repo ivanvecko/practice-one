@@ -117,7 +117,9 @@ def run_turn(
     today: date,
 ) -> Iterator[AgentEvent]:
     """Answers `question`, yielding a ToolStep per tool call, AnswerDelta pieces of the
-    answer as the model writes them, and a TurnDone at the end.
+    answer as the model writes them, and a TurnDone at the end. The first reply is the
+    exception: its text comes only once it is complete (see NUDGE), so nothing is yielded
+    while it is written.
 
     A ChatModelError (for example Ollama not running) is raised to the caller.
     """
@@ -137,6 +139,7 @@ def run_turn(
     out_of_room = False  # a result was left out for lack of room, so no more tools run
     # Every ref the model has read in this turn: in the question, or in a tool result that
     # went into the prompt (errors included: an ambiguous name's error lists candidates).
+    # The loop's own refusals don't count.
     seen_refs = set(find_refs(question))
     closing_note = to_json({"note": ANSWER_NOW, "question": question})
     # The most a prompt may hold, so the closing note and the reply still fit after it.
@@ -191,9 +194,12 @@ def run_turn(
                         result = _refused(NO_ROOM)
                     else:
                         prompt_size += size
+                        # Only a result the tool gave counts, errors included. A
+                        # refusal names the guessed ref, so counting it would let
+                        # the same guess through on the next try.
+                        seen_refs |= find_refs(result.content)
                 calls += 1
                 messages.append(ChatMessage("tool", result.content, tool_name=call.name))
-                seen_refs |= find_refs(result.content)
                 for source in result.sources:
                     sources.setdefault(source.ref, source)
                 yield ToolStep(
@@ -276,7 +282,7 @@ def _tokens(text: str) -> int:
 class _Reply:
     """What one model call produced."""
 
-    text: str  # the text it showed, including any "\n\n" put before it
+    text: str  # its text, including any "\n\n" put before it (shown only with `show`)
     pieces: tuple[str, ...]  # the same text, in the pieces it streamed in
     tool_calls: tuple[ToolCall, ...]
     prompt_tokens: int | None
