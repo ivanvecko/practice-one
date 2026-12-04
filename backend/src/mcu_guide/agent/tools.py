@@ -55,6 +55,7 @@ from mcu_guide.services.refs import ChunkRef, continuity_ref, format_ref
 from mcu_guide.services.summaries import ActorSummary, CharacterSummary, Summary, TitleSummary
 from mcu_guide.services.titles import (
     WATCH_LIMIT,
+    WatchList,
     WatchOrder,
     find_continuity,
     title_cast,
@@ -500,9 +501,16 @@ class Toolbox:
     def _get_watch_order(self, args: WatchOrderArgs) -> ToolResult:
         continuity = find_continuity(self._session, args.continuity)
         order = WatchOrder(args.order)
-        after = resolve_title(self._session, args.after).id if args.after else None
-        before = resolve_title(self._session, args.before).id if args.before else None
-        found = watch_order(self._session, continuity, order, after, before, limit=WATCH_LIMIT)
+        after = resolve_title(self._session, args.after) if args.after else None
+        before = resolve_title(self._session, args.before) if args.before else None
+        found = watch_order(
+            self._session,
+            continuity,
+            order,
+            after.id if after else None,
+            before.id if before else None,
+            limit=WATCH_LIMIT,
+        )
 
         last = found.first + len(found.items) - 1
         payload = {
@@ -516,7 +524,7 @@ class Toolbox:
                 for index, title in enumerate(found.items)
             ],
             "not_placed": [self._title_item(title) for title in found.not_placed] or None,
-            **self._paging(continuity, order, found.items, found.first, found.total),
+            **self._paging(found, before),
         }
         if found.items:
             where = f"titles {found.first}–{last} of {found.total}"
@@ -526,29 +534,36 @@ class Toolbox:
         return ToolResult(to_json(payload), f"{continuity} in {order} order: {where}", (source,))
 
     @staticmethod
-    def _paging(
-        continuity: str, order: WatchOrder, items: list[TitleSummary], first: int, total: int
-    ) -> dict[str, Any]:
-        """How many titles lie before and after the window, each with the exact call that
-        shows them ("earlier", "later"). Nothing when the window holds the whole list.
+    def _paging(found: WatchList, before: TitleSummary | None) -> dict[str, Any]:
+        """How many titles of the part asked for lie before and after the window, each with
+        the exact call that shows them ("earlier", "later"). Nothing when the window holds
+        that whole part. Titles outside after/before never get a hint: following one would
+        list titles the question didn't ask about.
 
         In the stage 4 baseline, qwen3:8b read one 30-title window and stopped: asked what
         to watch before Endgame in story order, it never asked for the 10 titles before its
         window. A ready-made next call is easier for a small model than working out the
         arguments itself. It repeats the continuity and the order, because a call without
         them would fall back to the defaults (MCU, release order).
+
+        Only a call with `before` alone can leave titles earlier than its window (it shows
+        the titles just before that one), so "earlier" never needs an `after`. "later"
+        keeps the `before` bound, so paging stops where the question's part ends.
         """
-        if not items:
+        if not found.items:
             return {}
         paging: dict[str, Any] = {}
-        last = first + len(items) - 1
-        call = {"continuity": continuity, "order": order.value}
-        if first > 1:
-            before = format_ref(items[0].ref)
-            paging["earlier"] = {"titles": first - 1, "next_call": {**call, "before": before}}
-        if last < total:
-            after = format_ref(items[-1].ref)
-            paging["later"] = {"titles": total - last, "next_call": {**call, "after": after}}
+        call = {"continuity": found.continuity, "order": found.order.value}
+        if found.earlier:
+            first = format_ref(found.items[0].ref)
+            paging["earlier"] = {"titles": found.earlier, "next_call": {**call, "before": first}}
+        if found.later:
+            last = format_ref(found.items[-1].ref)
+            bound = {"before": format_ref(before.ref)} if before else {}
+            paging["later"] = {
+                "titles": found.later,
+                "next_call": {**call, "after": last, **bound},
+            }
         return paging
 
     def _search_plots(self, args: PlotArgs) -> ToolResult:

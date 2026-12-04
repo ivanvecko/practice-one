@@ -61,6 +61,10 @@ class WatchList:
     items: list[TitleSummary]
     # Story order only: titles the timeline doesn't place yet (order 0, or no entry).
     not_placed: list[TitleSummary]
+    # How many titles of the part asked for (after/before) come before items[0] and after
+    # items[-1]: what paging can still show. Titles outside that part don't count.
+    earlier: int = 0
+    later: int = 0
 
 
 def title_details(session: Session, title_id: int) -> TitleDetails:
@@ -157,6 +161,7 @@ def watch_order(
 
     start = position_of(after_id) + 1 if after_id is not None else 0
     end = position_of(before_id) if before_id is not None else len(ordered)
+    part_start = start
     window = ordered[start:end]
     if before_id is not None and after_id is None:
         window = window[-limit:]
@@ -171,6 +176,8 @@ def watch_order(
         first=start + 1,
         items=window,
         not_placed=not_placed,
+        earlier=start - part_start,
+        later=max(0, end - (start + len(window))),
     )
 
 

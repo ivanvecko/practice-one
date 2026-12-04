@@ -64,7 +64,7 @@ def test_run_case_records_steps_results_and_answer(catalog_session: Session) -> 
 
 
 def test_history_goes_before_the_question() -> None:
-    model = FakeChatModel([FakeReply("In 2010.")] * 2)  # the second answers the check (NUDGE)
+    model = FakeChatModel([FakeReply("In 2010.")])
     question = ask(
         "And the second one?",
         Turn(question="When did Copper Falcon come out?", answer="In 2008."),
@@ -72,11 +72,12 @@ def test_history_goes_before_the_question() -> None:
     )
     run_case(model, FixedTools("{}"), question, TODAY)
     messages = model.calls[0].messages
-    # The loop puts the earlier turns into the system prompt's digest (stage 5, round 1).
+    # The loop puts the earlier turns into a digest before the question (stage 5, round 1
+    # and the PR #5 review), as in the chat.
     assert [message.role for message in messages] == ["system", "user"]
-    assert "User: When did Copper Falcon come out?\nYou: In 2008." in messages[0].content
-    assert "User: Who directed it?\nYou: Dana Example." in messages[0].content
-    assert messages[-1].content == "And the second one?"
+    assert "User: When did Copper Falcon come out?\nYou: In 2008." in messages[1].content
+    assert "User: Who directed it?\nYou: Dana Example." in messages[1].content
+    assert messages[1].content.endswith("\n\nNew question: And the second one?")
 
 
 def test_history_messages_are_question_and_answer_pairs() -> None:
@@ -159,11 +160,7 @@ def eval_parts(catalog_session: Session) -> tuple[list[ClosingFake], list[int], 
 
     def make_model(seed: int) -> ClosingFake:
         seeds.append(seed)
-        # Each answer twice: the loop sends a first answer without tools back once to be
-        # checked (NUDGE), and the fake answers the same again.
-        model = ClosingFake(
-            [FakeReply("It came out in 2010.")] * 2 + [FakeReply("Rowan Pike plays her.")] * 2
-        )
+        model = ClosingFake([FakeReply("It came out in 2010."), FakeReply("Rowan Pike plays her.")])
         models.append(model)
         return model
 

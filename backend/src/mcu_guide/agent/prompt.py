@@ -1,4 +1,5 @@
-"""The system prompt: the rules the model follows in every turn, and the conversation so far."""
+"""The prompts: the rules the model follows in every turn, and the question with the
+conversation so far."""
 
 from collections.abc import Sequence
 from datetime import date
@@ -36,19 +37,28 @@ EARLIER_HEADING = (
 )
 
 
-def system_prompt(today: date, earlier: Sequence[ChatMessage] = ()) -> str:
-    """The system prompt with today's date, for example "Today's date is 2026-12-02.", and
-    after it a digest of the earlier turns: one "User:" and one "You:" line per turn.
+def system_prompt(today: date) -> str:
+    """The system prompt with today's date, for example "Today's date is 2026-12-02."."""
+    return SYSTEM_PROMPT.format(today=today.isoformat())
+
+
+def question_message(question: str, earlier: Sequence[ChatMessage] = ()) -> str:
+    """The user message of a turn: the question, after a digest of the earlier turns when
+    there are any ("User:" and "You:" entries, one pair per turn; an entry may span lines).
 
     Why a digest instead of the earlier messages themselves: sent as messages, the earlier
     turns read as worked examples of a question answered straight away, with no tool call
     in between (the tool calls aren't re-sent). By the third question qwen3:8b copied that
     and stopped looking things up (12 of 15 conversation runs in the stage 4 baseline). As
-    a digest, every turn looks like the first question of a fresh chat.
+    a digest, every turn looks like the first question of a fresh chat (stage 5, round 1).
+
+    Why here and not in the system prompt (where round 1 first put it): qwen3's template
+    puts the tool list after the system prompt. A system prompt that changes every turn
+    makes Ollama read the tool list again on every follow-up, about 3.5 s on the owner's
+    Mac (PR #5 review). Here, the system prompt and the tool list stay the same.
     """
-    prompt = SYSTEM_PROMPT.format(today=today.isoformat())
     if not earlier:
-        return prompt
+        return question
     speaker = {"user": "User", "assistant": "You"}
     lines = [f"{speaker[message.role]}: {message.content}" for message in earlier]
-    return "\n\n".join([prompt, EARLIER_HEADING + "\n" + "\n".join(lines)])
+    return "\n".join([EARLIER_HEADING, *lines, "", f"New question: {question}"])

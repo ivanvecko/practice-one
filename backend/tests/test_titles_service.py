@@ -131,6 +131,22 @@ def test_watch_order_window_after_before_and_between(catalog_session: Session) -
     assert ([t.id for t in between.items], between.first) == ([FALCON_RETURNS, QUIET_TOWN_S1], 2)
 
 
+def test_watch_order_counts_the_titles_left_in_the_asked_range(catalog_session: Session) -> None:
+    # Release order: FALCON_2008, FALCON_RETURNS, QUIET_TOWN_S1, QUIET_TOWN_S2, NIGHT_MARKET.
+    # `earlier` and `later` count only titles inside after/before, not the whole list.
+    def counts(after_id: int | None = None, before_id: int | None = None) -> tuple[int, int]:
+        found = watch_order(
+            catalog_session, "MCU", WatchOrder.RELEASE, after_id, before_id, limit=2
+        )
+        return found.earlier, found.later
+
+    assert counts() == (0, 3)
+    assert counts(after_id=FALCON_RETURNS) == (0, 1)
+    assert counts(before_id=QUIET_TOWN_S2) == (1, 0)
+    assert counts(after_id=FALCON_2008, before_id=NIGHT_MARKET) == (0, 1)
+    assert counts(after_id=FALCON_RETURNS, before_id=QUIET_TOWN_S2) == (0, 0)
+
+
 def test_watch_order_limit_keeps_the_first_items(catalog_session: Session) -> None:
     result = watch_order(catalog_session, "MCU", WatchOrder.RELEASE, limit=2)
     assert [t.id for t in result.items] == [FALCON_2008, FALCON_RETURNS]

@@ -313,6 +313,46 @@ def test_get_watch_order_says_how_to_see_earlier_titles(  # Review Focus 4
     }
 
 
+def test_get_watch_order_before_a_title_offers_nothing_after_the_window(
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Everything after the window is the asked-for title and later ones: outside the
+    # question, so no "later" hint (found by the PR #5 review).
+    fourth = run(toolbox, "get_watch_order", order="story")["titles"][3]["ref"]
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order", order="story", before=fourth)
+    assert [t["n"] for t in data["titles"]] == [2, 3]
+    assert "later" not in data
+
+
+def test_get_watch_order_after_a_title_offers_nothing_before_the_window(
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = run(toolbox, "get_watch_order")["titles"][0]["ref"]
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order", after=first)
+    assert [t["n"] for t in data["titles"]] == [2, 3]
+    assert "earlier" not in data
+    assert data["later"]["titles"] == 2
+
+
+def test_get_watch_order_pages_between_two_titles_without_passing_the_second(
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refs = [t["ref"] for t in run(toolbox, "get_watch_order")["titles"]]  # 5 in release order
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order", after=refs[0], before=refs[4])
+    assert [t["ref"] for t in data["titles"]] == refs[1:3]
+    assert "earlier" not in data
+    assert data["later"] == {
+        "titles": 1,
+        "next_call": {"continuity": "MCU", "order": "release", "after": refs[2], "before": refs[4]},
+    }
+    rest = run(toolbox, "get_watch_order", **data["later"]["next_call"])
+    assert [t["ref"] for t in rest["titles"]] == [refs[3]]
+    assert "earlier" not in rest and "later" not in rest
+
+
 def test_watch_order_definition_explains_paging() -> None:
     [definition] = [
         d["function"] for d in TOOL_DEFINITIONS if d["function"]["name"] == "get_watch_order"

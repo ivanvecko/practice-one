@@ -26,7 +26,6 @@ from mcu_guide.agent.loop import (
     INCOMPLETE_NOTE,
     MAX_CALLS_PER_ROUND,
     MAX_TOOL_ROUNDS,
-    NUDGE,
     ToolRunner,
     run_turn,
     trim_history,
@@ -110,13 +109,12 @@ def done(events: list[AgentEvent]) -> TurnDone:
 
 
 def test_answer_without_tools_streams_text_and_finishes() -> None:
-    # The first reply is sent back to be checked (NUDGE); the second is the answer.
-    events = turn(FakeChatModel([FakeReply("Hi."), FakeReply("Hello there, fan.")]), "Hi")
+    events = turn(FakeChatModel([FakeReply("Hello there, fan.")]), "Hi")
     assert [event.text for event in events if isinstance(event, AnswerDelta)] == [
         "Hello",
         " there, fan.",
     ]
-    assert events[-1] == TurnDone("Hello there, fan.", (), False, 0, 0, 200, ANY)
+    assert events[-1] == TurnDone("Hello there, fan.", (), False, 0, 0, 100, ANY)
 
 
 def test_tool_call_runs_and_its_result_goes_back_to_the_model() -> None:
@@ -302,7 +300,7 @@ def test_at_most_four_calls_run_in_one_round() -> None:
 
 
 def test_an_answer_cut_off_at_the_length_limit_says_so() -> None:
-    model = FakeChatModel([FakeReply("Thor ends with Loki", cut_off=True)] * 2)
+    model = FakeChatModel([FakeReply("Thor ends with Loki", cut_off=True)])
     events = turn(model)
     result = done(events)
     assert result.answer == "Thor ends with Loki\n\n" + CUT_OFF_NOTE
@@ -311,8 +309,8 @@ def test_an_answer_cut_off_at_the_length_limit_says_so() -> None:
 
 
 def test_empty_answer_gets_fallback_text() -> None:  # Review Focus 4
-    assert done(turn(FakeChatModel([FakeReply("")] * 2))).answer == EMPTY_ANSWER
-    assert done(turn(FakeChatModel([FakeReply("  ")] * 2))).answer.endswith(EMPTY_ANSWER)
+    assert done(turn(FakeChatModel([FakeReply("")]))).answer == EMPTY_ANSWER
+    assert done(turn(FakeChatModel([FakeReply("  ")]))).answer.endswith(EMPTY_ANSWER)
 
 
 def test_text_before_a_tool_call_is_shown_but_not_sent_back() -> None:
@@ -327,30 +325,7 @@ def test_text_before_a_tool_call_is_shown_but_not_sent_back() -> None:
     assert model.calls[1].messages[-2].content == ""
 
 
-# --- The check on a first answer without tools (stage 5, round 8) -------------------------
-# A first reply that calls no tool is usually an answer from memory, so it isn't shown:
-# the model is asked once to check it with the tools. Tests whose model answers straight
-# away therefore script two replies.
-
-
-def test_an_answer_without_tools_is_checked_once() -> None:
-    model = FakeChatModel(
-        [FakeReply("Paris."), call_tool("get_title", title="Copper Falcon"), FakeReply("Done.")]
-    )
-    events = turn(model)
-    assert answer_text(events) == done(events).answer == "Done."
-    second = model.calls[1].messages
-    assert second[-2:] == [ChatMessage("assistant", "Paris."), ChatMessage("user", NUDGE)]
-    assert done(events).tool_rounds == 1
-
-
-def test_the_check_happens_only_once() -> None:
-    model = FakeChatModel([FakeReply("A."), FakeReply("B.")])
-    assert done(turn(model)).answer == "B."
-    assert len(model.calls) == 2
-
-
-def test_a_first_reply_with_tools_shows_its_text_before_the_tool_runs() -> None:
+def test_text_before_a_tool_call_streams_before_the_tool_runs() -> None:
     model = FakeChatModel(
         [
             FakeReply("Let me check.", (ToolCall("get_title", {"title": "Copper Falcon"}),)),
@@ -358,8 +333,7 @@ def test_a_first_reply_with_tools_shows_its_text_before_the_tool_runs() -> None:
         ]
     )
     events = turn(model)
-    # Its text comes in the pieces the model sent, before the tool runs, and no check.
-    # (It is held until the reply is complete; a fake streams at once, so that can't show.)
+    # Its text comes in the pieces the model sent, before the tool runs.
     kinds = [
         event.text if isinstance(event, AnswerDelta) else type(event).__name__ for event in events
     ]
@@ -424,6 +398,37 @@ def test_a_refused_ref_stays_unseen() -> None:
     events = turn(model, tools=tools)
     assert tools.calls == []
     assert [step.ok for step in steps(events)] == [False, False, False]
+
+
+def test_a_ref_echoed_from_the_calls_own_arguments_stays_unseen() -> None:
+    # A guessed ref inside a name isn't a ref, so the call runs, and the tool's "not found"
+    # error quotes the name back. The guess must not become seen through that echo, but a
+    # candidate the error lists is fine (found by the PR #5 review).
+    not_found = ToolResult(
+        '{"error":"Nothing is named exactly \'Iron Man (title:movie:3)\'. '
+        'Closest matches: title:movie:1 Copper Falcon (2008 movie, MCU)."}',
+        "error: nothing is named exactly that",
+        ok=False,
+    )
+    tools = ResultTools({"get_title": not_found})
+    model = FakeChatModel(
+        [
+            call_tool("get_title", title="Iron Man (title:movie:3)"),
+            FakeReply(
+                tool_calls=(
+                    ToolCall("get_title", {"title": "title:movie:3"}),
+                    ToolCall("get_title", {"title": "title:movie:1"}),
+                )
+            ),
+            FakeReply("Sorry."),
+        ]
+    )
+    events = turn(model, tools=tools)
+    assert steps(events)[1].summary.startswith("error: Not run: title:movie:3 didn't come")
+    assert tools.calls == [
+        ("get_title", {"title": "Iron Man (title:movie:3)"}),
+        ("get_title", {"title": "title:movie:1"}),
+    ]
 
 
 def test_a_ref_from_an_earlier_result_is_accepted() -> None:
@@ -499,46 +504,69 @@ def test_history_is_trimmed_and_old_tool_messages_are_dropped() -> None:
             history.append(ChatMessage("tool", "{}", tool_name="search"))
         history.append(ChatMessage("assistant", f"A{number}"))
 
-    model = FakeChatModel([FakeReply("Hi.")] * 2)  # the second answers the check (NUDGE)
+    model = FakeChatModel([FakeReply("Hi.")])
     turn(model, "Q8", history)
     sent = model.calls[0].messages
-    # The earlier turns are in the system prompt's digest, not in the message list.
-    assert [(message.role, message.content) for message in sent[1:]] == [("user", "Q8")]
-    lines = sent[0].content.splitlines()
-    digest = lines[lines.index(EARLIER_HEADING) + 1 :]
+    # The earlier turns are a digest in the question's message, not messages of their own.
+    assert [message.role for message in sent] == ["system", "user"]
+    lines = sent[1].content.splitlines()
+    digest = lines[lines.index(EARLIER_HEADING) + 1 : lines.index("New question: Q8")]
     expected = [(f"User: Q{number}", f"You: A{number}") for number in range(2, 8)]
-    assert digest == [line for pair in expected for line in pair]
-    assert "{}" not in sent[0].content  # the old tool result stays out
+    assert digest == [line for pair in expected for line in pair] + [""]
+    assert "{}" not in sent[1].content  # the old tool result stays out
 
 
-def test_earlier_turns_go_into_the_system_prompt() -> None:  # Review Focus 1
+def test_earlier_turns_go_before_the_question_in_its_message() -> None:  # Review Focus 1
     history = [
         ChatMessage("user", "When did Copper Falcon come out?"),
         ChatMessage("assistant", "In 2008."),
         ChatMessage("user", "Who played Mira Vale?"),
         ChatMessage("assistant", "Ada Stone."),
     ]
-    model = FakeChatModel([FakeReply("Two more.")] * 2)  # the second answers the check (NUDGE)
+    model = FakeChatModel([FakeReply("Two more.")])
     turn(model, "Which other movies is she in?", history)
     sent = model.calls[0].messages
     assert [message.role for message in sent] == ["system", "user"]
-    assert sent[1].content == "Which other movies is she in?"
-    prompt = sent[0].content
-    assert "Today's date is 2026-12-02." in prompt
-    expected_order = [
-        EARLIER_HEADING,
-        "User: When did Copper Falcon come out?",
-        "You: In 2008.",
-        "User: Who played Mira Vale?",
-        "You: Ada Stone.",
-    ]
-    positions = [prompt.index(line) for line in expected_order]
-    assert positions == sorted(positions)
+    assert sent[0].content == system_prompt(TODAY)
+    assert sent[1].content == "\n".join(
+        [
+            EARLIER_HEADING,
+            "User: When did Copper Falcon come out?",
+            "You: In 2008.",
+            "User: Who played Mira Vale?",
+            "You: Ada Stone.",
+            "",
+            "New question: Which other movies is she in?",
+        ]
+    )
 
 
-def test_without_history_the_system_prompt_has_no_digest() -> None:
+def test_the_system_prompt_is_the_same_with_or_without_history() -> None:
+    # qwen3's template puts the tool list after the system prompt. A system prompt that
+    # changed every turn would make Ollama read the tool list again on every follow-up
+    # (about 3.5 s on the owner's Mac, measured in the PR #5 review).
+    alone = FakeChatModel([FakeReply("Hi.")])
+    turn(alone, "Q1")
+    following = FakeChatModel([FakeReply("Hi.")])
+    turn(following, "Q2", [ChatMessage("user", "Q1"), ChatMessage("assistant", "A1")])
+    assert following.calls[0].messages[0] == alone.calls[0].messages[0]
+
+
+def test_without_history_the_question_is_sent_alone() -> None:
+    model = FakeChatModel([FakeReply("Hi.")])
+    turn(model, "Who played Mira Vale?")
+    assert model.calls[0].messages[1] == ChatMessage("user", "Who played Mira Vale?")
     assert system_prompt(TODAY) == SYSTEM_PROMPT.format(today="2026-12-02")
-    assert EARLIER_HEADING not in system_prompt(TODAY)
+
+
+def test_a_ref_in_an_earlier_turn_is_not_seen() -> None:
+    # The digest is part of the question's message, but only the question itself counts:
+    # earlier turns' results are gone, so their refs must be looked up again.
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    history = [ChatMessage("user", "Q1"), ChatMessage("assistant", "That is title:movie:1.")]
+    model = FakeChatModel([call_tool("get_title", title="title:movie:1"), FakeReply("Sorry.")])
+    [step] = steps(turn(model, "And its cast?", history, tools=tools))
+    assert tools.calls == [] and not step.ok
 
 
 def test_trim_history_keeps_everything_when_short() -> None:
@@ -548,7 +576,7 @@ def test_trim_history_keeps_everything_when_short() -> None:
 
 
 def test_system_prompt_states_the_rules_and_todays_date() -> None:
-    model = FakeChatModel([FakeReply("Hi.")] * 2)  # the second answers the check (NUDGE)
+    model = FakeChatModel([FakeReply("Hi.")])
     turn(model)
     prompt = model.calls[0].messages[0]
     assert prompt.role == "system" and prompt.content.startswith("You are MCU Guide.")
