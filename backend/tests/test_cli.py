@@ -7,6 +7,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from httpx import Response
 from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -20,6 +23,7 @@ from mcu_guide.wiki.wikimedia_client import WikimediaClient
 from tests.fakes.catalog import seed_catalog
 from tests.fakes.chat_model import FakeChatModel, FakeReply, call_tool
 from tests.fakes.embedder import FakeEmbedder
+from tests.fakes.http_api import ollama_listing_every_model, sse_events
 from tests.fakes.mcuapi import (
     FakeMcuApi,
     client_for,
@@ -213,7 +217,7 @@ def test_cli_embed_finishes_after_ollama_returns(
     assert fake.requests == []  # embedding alone never asks Wikipedia
 
 
-@pytest.mark.parametrize("command", ["import", "wiki", "embed"])
+@pytest.mark.parametrize("command", ["import", "wiki", "embed", "serve"])
 def test_cli_refuses_to_run_on_an_outdated_schema(
     command: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -229,6 +233,7 @@ def test_cli_refuses_to_run_on_an_outdated_schema(
     mcuapi = sample_dataset()
     use_test_database_and_wiki_fakes(monkeypatch, tmp_path, wikimedia, FakeEmbedder())
     monkeypatch.setattr(cli, "build_client", lambda settings: client_for(mcuapi))
+    monkeypatch.setattr(cli, "run_server", lambda *args: pytest.fail("the server started"))
     with engine.begin() as connection:
         head = connection.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
         connection.execute(text("UPDATE alembic_version SET version_num = '0001'"))
@@ -282,6 +287,45 @@ def test_cli_chat_answers_with_tools_against_the_test_database(
     assert "[title:movie:2]" in out
     # The system prompt carries the real date, from date.today().
     assert "Today's date is " in model.calls[0].messages[0].content
+
+
+def test_cli_serve_answers_through_the_real_loop(
+    monkeypatch: pytest.MonkeyPatch, session_factory: sessionmaker[Session]
+) -> None:
+    seed_catalog(session_factory)
+    monkeypatch.setenv("DATABASE_URL", get_settings().test_database_url)
+    model = FakeChatModel(
+        [call_tool("get_title", title="Copper Falcon Returns"), FakeReply("In 2010.")]
+    )
+    monkeypatch.setattr(cli, "build_chat_model", lambda settings: model)
+    monkeypatch.setattr(cli, "build_embedder", lambda settings: FakeEmbedder(dimensions=3))
+    monkeypatch.setattr(cli, "build_ollama_http", ollama_listing_every_model)
+    served: list[tuple[str, int, list[dict[str, Any]], Response]] = []
+
+    def serve_two_requests(app: FastAPI, host: str, port: int) -> None:
+        # The requests go while the server "runs": `serve` closes its clients after it.
+        with TestClient(app) as http:
+            question = {"question": "When did Copper Falcon Returns come out?"}
+            events = sse_events(http.post("/api/chat", json=question).text)
+            served.append((host, port, events, http.get("/api/health")))
+
+    monkeypatch.setattr(cli, "run_server", serve_two_requests)
+
+    assert main(["serve"]) == 0
+    [(host, port, events, health)] = served
+    assert (host, port) == ("127.0.0.1", 8000)
+    assert events[0]["type"] == "step" and events[0]["tool"] == "get_title"
+    assert "".join(e["text"] for e in events if e["type"] == "answer_delta") == "In 2010."
+    assert events[-1]["type"] == "done"
+    assert "title:movie:2" in [source["ref"] for source in events[-1]["sources"]]
+    assert health.status_code == 200
+    assert health.json()["checks"][0]["message"] == "Connected. 6 titles."
+
+
+def test_cli_openapi_prints_the_schema(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["openapi"]) == 0
+    schema = json.loads(capsys.readouterr().out)
+    assert {"/api/chat", "/api/health"} <= set(schema["paths"])
 
 
 EVAL_QUESTIONS = """\

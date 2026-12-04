@@ -8,26 +8,36 @@ pyproject.toml).
 - `chat`: ask the agent questions in the terminal (stage 3). Needs Ollama and CHAT_MODEL.
 - `eval`: ask the eval questions (`evals/questions.yaml`) through the same agent loop,
   score the answers, and save the full results (stage 4). Needs Ollama.
+- `serve`: serve the chat API for the web app on http://127.0.0.1:8000 (stage 6). The
+  same agent loop as `chat`, answering over HTTP. Needs Ollama.
+- `openapi`: print the API's OpenAPI schema, which `make types` turns into the
+  frontend's TypeScript types.
 """
 
 import argparse
+import json
 import sys
 import time
 from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
+from typing import NoReturn
 
 import httpx
 import ollama
+import uvicorn
+from fastapi import FastAPI
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from mcu_guide.agent.events import AgentEvent
 from mcu_guide.agent.loop import run_turn
 from mcu_guide.agent.model import ChatMessage, ChatModel, OllamaChatModel
-from mcu_guide.agent.terminal import run_chat
+from mcu_guide.agent.terminal import TurnRunner, run_chat
 from mcu_guide.agent.tools import Toolbox
+from mcu_guide.api.app import create_app
+from mcu_guide.api.health import OLLAMA_TIMEOUT_S, health_report
 from mcu_guide.config import Settings, get_settings
 from mcu_guide.db.base import make_engine, make_session_factory
 from mcu_guide.db.schema_version import schema_problem
@@ -59,6 +69,10 @@ from mcu_guide.wiki.wikimedia_client import WikimediaClient, WikimediaError
 # backend/evals/results: git ignores it, because the results quote Wikipedia text.
 EVAL_RESULTS_DIR = QUESTIONS_PATH.parent / "results"
 
+# Only this computer can reach the API: the Vite dev server forwards the page's requests.
+SERVE_HOST = "127.0.0.1"
+SERVE_PORT = 8000
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Returns the process exit code: 0 on success, 1 on failure."""
@@ -77,6 +91,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands.add_parser("embed", help="Embed the stored Wikipedia text that still needs it.")
     commands.add_parser("chat", help="Ask the MCU Guide agent questions in the terminal.")
     add_eval_parser(commands)
+    commands.add_parser(
+        "serve", help="Serve the chat API for the web app on http://127.0.0.1:8000."
+    )
+    commands.add_parser("openapi", help="Print the API's OpenAPI schema (for `make types`).")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -91,6 +109,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             return chat_command(settings)
         case "eval":
             return eval_command(settings, args)
+        case "serve":
+            return serve_command(settings)
+        case "openapi":
+            return openapi_command()
         case _:
             parser.error(f"unknown command {args.command}")
 
@@ -209,26 +231,80 @@ def chat_command(settings: Settings) -> int:
     try:
         if not schema_is_current(engine):
             return 1
-        session_factory = make_session_factory(engine)
         embedder = build_embedder(settings)
         model = build_chat_model(settings)
-
-        def turn(history: Sequence[ChatMessage], question: str) -> Generator[AgentEvent]:
-            # Each turn reads through its own session, so it sees the data as it is now
-            # (for example after a `make import` in another terminal).
-            today = date.today()  # one day for the prompt and the tools' "upcoming"
-            with session_factory() as session:
-                toolbox = Toolbox(session, embedder, today)
-                yield from run_turn(model, toolbox, history, question, today)
-
         try:
-            run_chat(turn, model.name)
+            run_chat(make_turn_runner(make_session_factory(engine), embedder, model), model.name)
         finally:
             model.close()
             embedder.close()
         return 0
     finally:
         engine.dispose()
+
+
+def make_turn_runner(
+    session_factory: sessionmaker[Session], embedder: Embedder, model: ChatModel
+) -> TurnRunner:
+    """What answers one chat question, for the terminal chat and the web app alike."""
+
+    def turn(history: Sequence[ChatMessage], question: str) -> Generator[AgentEvent]:
+        # Each turn reads through its own session, so it sees the data as it is now
+        # (for example after a `make import` in another terminal).
+        today = date.today()  # one day for the prompt and the tools' "upcoming"
+        with session_factory() as session:
+            toolbox = Toolbox(session, embedder, today)
+            yield from run_turn(model, toolbox, history, question, today)
+
+    return turn
+
+
+def serve_command(settings: Settings) -> int:
+    engine = make_engine(settings.database_url)
+    try:
+        if not schema_is_current(engine):
+            return 1
+        embedder = build_embedder(settings)
+        model = build_chat_model(settings)
+        http = build_ollama_http(settings)
+        try:
+            app = create_app(
+                make_turn_runner(make_session_factory(engine), embedder, model),
+                lambda: health_report(engine, http, settings),
+            )
+            run_server(app, SERVE_HOST, SERVE_PORT)
+        finally:
+            http.close()
+            model.close()
+            embedder.close()
+        return 0
+    finally:
+        engine.dispose()
+
+
+def run_server(app: FastAPI, host: str, port: int) -> None:
+    """Serves the app until Ctrl-C. The tests replace this function."""
+    uvicorn.run(app, host=host, port=port)
+
+
+def build_ollama_http(settings: Settings) -> httpx.Client:
+    """The HTTP client the health check asks Ollama with. The tests replace this function."""
+    return httpx.Client(timeout=OLLAMA_TIMEOUT_S)
+
+
+def openapi_command() -> int:
+    print(openapi_schema(), end="")
+    return 0
+
+
+def openapi_schema() -> str:
+    """The API's OpenAPI schema as JSON. It only describes the routes, so the app gets
+    stand-ins that fail if anything calls them."""
+    return json.dumps(create_app(_not_running, _not_running).openapi(), indent=2) + "\n"
+
+
+def _not_running(*args: object) -> NoReturn:
+    raise RuntimeError("Only the schema was asked for: nothing serves this app.")
 
 
 def add_eval_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
