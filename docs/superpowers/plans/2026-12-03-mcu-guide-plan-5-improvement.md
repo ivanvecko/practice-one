@@ -485,4 +485,31 @@ At most 2 passages per article, and up to 2 per asked-for title, give every film
 
 ## Execution notes
 
-(Written during execution.)
+Written during execution (2026-12-03). Every ruling is also in the ledger, with its cost if wrong.
+
+- **N = 4 points.** Round 0 passed 64/135 against the baseline's 63/135, a difference of 1 point, so the floor of 4 decides.
+- **Chunking:** every round ran on the baseline's chunking in `mcu_guide_stage5`. No round re-chunked or re-embedded anything.
+- **Scorer change (the owner's OK, after round 2):** `says_not_found` now allows one adverb between "not" and the verb ("not explicitly provided"). It was built test-first. Every saved result was graded again with it, and the rounds compare re-graded numbers from then on. Only `eternals-budget` changed, and no keep-or-drop decision did.
+  - **Differs from the plan:** the plan said a `--regrade` option would be built if the scorer changed. Instead, a ledger script (`regrade_not_found.py`, not committed) re-grades the saved files into `backend/evals/results/regraded/`, keeping the originals. It was a one-off for one pattern, so a permanent CLI option seemed more than needed.
+- **Round 0** ran while `qwen3.5:9b` was downloading, so its minutes may read a little high. Speed comparisons use round 5's own numbers instead.
+- **Round 1** also changed one eval test: `test_eval_run.py::test_history_goes_before_the_question` pinned the old message list. It now checks that the history reaches the model through the digest. The eval's own code didn't change.
+- **Round 3** was kept as a whole, although qwen3:8b followed the paging hint (`next_call`) 0 times in 15. The gain came from the clearer after/before wording.
+- **Round 4** added one test the plan didn't list (`test_search_plots_asks_for_two_passages_per_named_title`), because the fake catalog has too few chunks to show the limit through the real query. The round was dropped and its code reverted with `git apply -R` of its own patch. That's the same result as the plan's checkout-and-reapply, with fewer steps.
+- **Round 5:**
+  - **One model, not two:** only `qwen3.5:9b` was compared (the owner's decision), and `ministral-3:8b` wasn't pulled.
+  - **A different build:** `ollama pull qwen3.5:9b` on this Mac gave a 7.64 GB MLX nvfp4 build, not the 6.55 GB gguf Q4_K_M build in the table above. It ran 100% on the GPU.
+  - **Not switched:** it passed every switch check except time (74 min against 21, 3.5×). The owner, shown the numbers after stage 5, kept qwen3:8b (2026-12-04).
+- **Round 6's draft** was written before round 5 and parked as a patch, so round 5 ran on round 3's prompt. Rule 3 got one line the plan's draft didn't have: `get_watch_order` lists 30 titles at a time, so call it again with `next_call` to see the rest. This was added because round 3 showed the hint was never followed.
+- **Commits during the run:** the owner asked for a commit and push after round 4. Rounds 1–3, the scorer change and the log up to round 4 were committed (`15cfe2a`..`b76ad77`).
+- **Round 6's first eval** was stopped by the owner at about 20 of 135 runs, and it wrote no results file. The eval was later run again from the start.
+- **Round 6 was dropped,** so the prompt the plan calls "rewritten for the chosen model" isn't in the agent. The prompt is still round 1's, with the digest.
+- **Rounds 7 and 8's triggers** ("after round 6") were checked on round 3's results, the current best, because that is the agent those rounds change. Round 6's results were a cross-check: round 8 triggers on both, and round 7 only on round 3, since round 6's plot runs barely called `search_plots`. The check is a ledger script, `trigger_check.py`. It counts a failing plot run as crowded when more than half of its passages are introductions.
+- **Round 7** was dropped by its target (plot 15 → 15), although it fixed what `avengers-endings` reads and changed nothing else.
+- **Round 8's draft** was written test-first while round 6's eval ran, and parked as a patch. Besides the plan's three tests, six `test_loop.py` tests and two `test_eval_run.py` tests that script a straight answer now script a second reply for the check. The third plan test passed before the change too. It is renamed `test_a_first_reply_with_tools_shows_its_text_before_the_tool_runs`, because the first reply *is* held back until it is complete; a fake model streams at once, so a test can't see that.
+- **Round 8's cost differs from the plan's line under Task 9.** A first answer without tools isn't shown whole after the second call: it is never shown. The user sees nothing while it is written, then the second reply streams. A first reply with text and tool calls shows its text in one go when it is complete.
+- **Void after the drops:** Review Focus 5 (round 4's test) and the reading-guide entries for "plot limits" and "the window function" (`services/plots.py`) point at round 4's code, which isn't in the branch.
+- **Final review (Opus, fresh context):** no Critical findings. Two Important ones were fixed test-first or as text:
+  - A refused ref counted as seen, because the refusal names it, so the same guess ran on the next try (the round 2 check had a hole). Now only a result a tool gave counts (`test_a_refused_ref_stays_unseen`). No saved run since round 2 took that path, so no eval was re-run.
+  - Round 8's behaviour was described wrongly (above), in `LOG.md`, this plan, one test name and two docstrings.
+- **Round 8 was kept** (runs without tools 10 → 0, nothing else lower). The agent at the end of stage 5 is round 3's plus round 8's check: rounds 1, 2, 3 and 8 are kept; rounds 4, 6 and 7 are dropped; round 5's model isn't switched.
+- **Seeds make answers repeat:** with a fixed seed, the same prompt almost always gives the same answer word for word. Round 0 matched the baseline in 134 of 135 answers (one `wanda-arc` run differed). In rounds 7 and 8, every run whose prompt didn't change gave round 3's answer. So a round changes, in practice, only the runs whose prompts it changes. Gains in untouched questions after a changed tool description (round 4) come from the new prompt text, not from sampling.

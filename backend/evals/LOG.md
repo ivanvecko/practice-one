@@ -142,6 +142,10 @@ Pass rates are per category over 5 seeds. Flags are counted in runs. The design 
 | 2 | refuse refs the model hasn't seen in this turn | yes | 53% | 100% | 60% | 7% | 34% | 25% | 100% | 10 | 31 | 33 | 48 | 0/0/3 | 20% | 5/15 | 19.2 |
 | 3 | watch order: clearer after/before, paging hints | yes | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 10 | 30 | 26 | 42 | 0/0/5 | 20% | 5/15 | 21.0 |
 | 4 | plot search: at most 2 passages per article | no | 64% | 100% | 80% | 40% | 46% | 25% | 100% | 10 | 22 | 31 | 43 | 0/2/4 | 20% | 5/15 | 20.3 |
+| 5 | chat model qwen3.5:9b (round 3's agent) | no (3.5× slower) | 67% | 100% | 73% | 60% | 49% | 40% | 95% | 11 | 13 | 15 | 25 | 0/1/5 | 24% | 2/15 | 74.0 |
+| 6 | the prompt's rules rewritten (tool routing, grounding, MCU first) | no | 53% | 93% | 67% | 27% | 31% | 10% | 100% | 11 | 42 | 27 | 65 | 0/0/5 | 20% | 5/15 | 19.3 |
+| 7 | plot search leaves out article introductions | no | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 10 | 31 | 26 | 42 | 0/0/5 | 20% | 5/15 | 21.0 |
+| 8 | a first answer without tools is sent back once to be checked | yes | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 0 | 30 | 16 | 42 | 0/0/5 | 20% | 0/15 | 22.3 |
 
 ### Round 0: the same agent again (2026-12-03)
 
@@ -179,6 +183,7 @@ Pass rates are per category over 5 seeds. Flags are counted in runs. The design 
 - **What happened:**
   - 26 calls were refused, in `tony-death`, `bucky-winter-soldier`, `eternals-budget`, `conv-gamora` (5 each), `wanda-arc` (4) and `mcu-2021` (2).
   - Every refused call was followed by a `search`, as the error asks.
+  - **Found later (final review):** the refusal names the guessed ref, and the check counted refusals as results the model had read. So the same guess would have run on a second try. No saved run since this round took that path (checked in every results file), so the numbers stand. The fix only counts results a tool gave.
   - `tony-death` went from 2/5 to 5/5 with no flags: its passages now come from the Endgame article.
   - `bucky-winter-soldier` went to 5/5, and `conv-gamora` to 2/5 (from 1/5).
   - Names flags fell from 35 to 31. Overall pass rose from 67 to 71. The owner questions held at 5/25.
@@ -224,3 +229,75 @@ Pass rates are per category over 5 seeds. Flags are counted in runs. The design 
   - A cap that applies only when several articles compete would keep 5 passages for one title.
   - `avengers-endings` points at round 7 (leave introductions out of plot search). In round 3 its searches returned 15 introductions.
 - **Time:** 20.3 min.
+
+### Round 5: qwen3.5:9b in place of qwen3:8b (2026-12-03): not switched
+
+- **Change:** the chat model only. Round 3's agent ran with `--model qwen3.5:9b` at its default temperature, with thinking off and a 12,288-token context. The owner approved this one candidate (not ministral-3:8b).
+- **The build:** on this Mac, `ollama pull qwen3.5:9b` gives a 7.64 GB MLX build (nvfp4), not the 6.55 GB gguf one the registry lists. It ran 100% on the GPU.
+- **Switch rule:** pass at least 5 points higher, names flags no higher, owner questions' pass not lower, and the full eval at most twice as long.
+- **Result: not switched.** It passed every part but time: 74.0 min against 21.0, 3.5 times as long (about 31 s a question against 9). qwen3:8b stays the default, and the later rounds run on it.
+- **Against round 3** (the same agent on qwen3:8b):
+  - Overall pass rose from 80 to 90 of 135. The owner questions rose from 5/25 to 6/25.
+  - Runs with the names flag fell from 30 to 13, sources flags from 26 to 15, and tools flags from 42 to 25. Only 11 calls were refused for unseen refs (32 before).
+  - It follows the paging hints: 7 of 20 watch-order results with a `next_call` were followed (none on qwen3:8b). `mcu-2021` went from 0/5 to 5/5.
+  - Other gains: `civil-war-homecoming` 1/5 → 5/5, `wolverine-movies` 0/5 → 2/5, `kang-last-movie` 0/5 → 2/5, and `wanda-arc` 0/5 → 1/5. continuity_recast rose from 25% to 40%.
+  - Conversation runs without a tool call fell from 5/15 to 2/15.
+- **Where it did worse:**
+  - `idris-elba` fell from 5/5 to 2/5. In the failing runs the model made up an actor ref from the character's ref, and the loop refused it. It then wrote what it would do next instead of calling a tool, and the turn ended there.
+  - `most-screen-time` fell from 5/5 to 4/5. Three of its passes came without a tool call.
+- **What it would take:** the quality gain is the largest of any round so far. The time rule was set in advance because a chat answer that takes three times as long is a different product. Switching was put to the owner after stage 5: **they kept qwen3:8b (2026-12-04).**
+- **Hand checks:**
+  - Passes without a tool call: `holland-birthday` once, `conv-hemsworth-age` twice, `most-screen-time` three times.
+  - The four `first-after-endgame` passes name Spider-Man: Far From Home from the tool result.
+
+### Round 6: the prompt's rules rewritten (2026-12-03): dropped
+
+- **Change:** the rules in the system prompt only (`agent/prompt.py`), on qwen3:8b:
+  - a list of which tool holds which fact ("search finds names and their refs; it doesn't tell which titles someone is in");
+  - every title, character, actor, date and number must come from a tool result for this question;
+  - "start with the MCU, then cover the other continuities" in place of "prefer the MCU";
+  - one line on watch-order paging (30 titles at a time; call again with `next_call`).
+- **Target:** runs with the names flag down by a quarter (30 → 22 or fewer). **Result: 30 → 42.** Dropped, and the code is back to round 3.
+- **The rest, against round 3:** overall pass fell from 80 to 71 of 135, more than N. Runs missing a tool the question needs rose from 42 to 65. The owner questions stayed at 5/25.
+- **Why it did worse:**
+  - The tool list steered plot questions about one film to `get_title`, whose line names the facts it holds. `tony-death` and `bucky-winter-soldier` called `search_plots` in 0 of 10 runs (10 of 10 in round 3), and answered from memory: names flags in 5/5 and 4/5. `bucky-winter-soldier` fell from 5/5 to 2/5.
+  - `blade-mcu` fell from 5/5 to 2/5. In 4 runs the model answered from `search`'s labels and never read the title's record. 3 of them missed that the MCU film isn't out yet. "Cover the other continuities" may have helped this, since those answers list the Blade trilogy next to the MCU film.
+  - The paging line didn't help: 0 of 13 paged watch-order results were followed (0 of 15 in round 3). `mcu-2021` rose from 0/5 to 1/5.
+- **Run note:** the first eval of this round was stopped by the owner after about 20 of 135 runs and wrote no results. The numbers above are from a second, full eval.
+- **Time:** 19.3 min.
+- **Hand checks:**
+  - `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call.
+  - The three `first-after-endgame` passes name Spider-Man: Far From Home as the first.
+
+### Round 7: plot search leaves out article introductions (2026-12-03): dropped
+
+- **Trigger:** in round 3 (the current best, since round 6 was dropped), 4 failing `avengers-endings` runs got 3 or 4 introductions among their 5 passages. The plan's trigger is 3 such runs.
+- **Change:** `search_plots` (`services/plots.py`) searches only the story sections (Plot, Premise, Synopsis, Episodes), never an article's introduction. Nothing was re-chunked or re-embedded.
+- **Target:** plot up by 3 runs or more. **Result: 15 → 15 of 35.** Dropped, and the code is back to round 3.
+- **What it did:**
+  - It worked as built: introductions in plot results fell from 25 to 0.
+  - `avengers-endings` stayed at 0/5, but for a new reason. Its single search for the four films now returns plot passages, and in 4 of 5 runs they hold 3 of the 4 endings the question checks (in round 3, at most 2). The answers still used at most 2. The failure moved from retrieval to the answer.
+  - Only three questions got different passages: `avengers-endings` (15 introductions in round 3), `tony-death` and `bucky-winter-soldier` (5 each). Every other answer was the same as in round 3, word for word, because fixed seeds repeat the same answer for the same prompt. `tony-death` and `bucky-winter-soldier` still passed 5/5; `bucky-winter-soldier` got one names flag.
+- **For later:** this change is harmless, and it fixes what the model reads. One search for four films returns only 5 passages, though, so it could go together with round 4's per-title cap.
+- **Time:** 21.0 min.
+- **Hand checks:**
+  - `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call.
+  - The four `first-after-endgame` passes name Spider-Man: Far From Home as the first.
+
+### Round 8: a first answer without tools is sent back once to be checked (2026-12-03): kept
+
+- **Trigger:** 10 runs in round 3 answered without any tool call (the plan's trigger is 5).
+- **Change:** in `run_turn` (`agent/loop.py`), the first reply of a turn waits until it is complete. If it calls no tool, it isn't shown: the loop adds it, then the user message "Check this with the tools before you answer.", and asks once more. Every later reply streams as before.
+- **Target:** runs without tools down by half or more. **Result: 10 → 0.** Kept.
+- **The rest, against round 3:**
+  - Overall pass, names flags, tools flags and the owner questions are unchanged (80, 30, 42, 5/25). Sources flags fell from 26 to 16: the checked runs now cite what they looked up.
+  - Every final answer is word for word the same as in round 3. In the 10 checked runs (`holland-birthday` and `conv-hemsworth-age`, 5 each), the model gave the same answer after the tools confirmed it, with `search` (and `get_appearances`) behind it.
+- **The target is met almost by construction:** every first answer without tools is now sent back, so the "no tools" flag counts only runs where the model ignores the check. The evidence that the check helps is the sources flags (26 → 16) with the same final answers.
+- **Cost:**
+  - A first answer without tools is never shown: the user sees nothing while the model writes it, and then the second reply streams as usual. A long answer from memory can mean several seconds of silence.
+  - A first reply that has text and tool calls doesn't stream live any more: its text appears in one go when the reply is complete.
+  - Time: `holland-birthday` went from 0.9 to 3.8 s a run and `conv-hemsworth-age` from 1.8 to 8.9 s, about 50 s for the 10 runs. The full eval took 22.3 min (21.0 before); the rest is timing noise in runs whose answers didn't change.
+  - Small talk ("thanks") costs at least one extra model call, and the check may push the model into a lookup it doesn't need.
+- **Hand checks:**
+  - No pass came without a tool call.
+  - The four `first-after-endgame` passes name Spider-Man: Far From Home as the first.
