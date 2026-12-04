@@ -26,6 +26,7 @@ from mcu_guide.agent.loop import (
     INCOMPLETE_NOTE,
     MAX_CALLS_PER_ROUND,
     MAX_TOOL_ROUNDS,
+    NUDGE,
     ToolRunner,
     run_turn,
     trim_history,
@@ -109,12 +110,13 @@ def done(events: list[AgentEvent]) -> TurnDone:
 
 
 def test_answer_without_tools_streams_text_and_finishes() -> None:
-    events = turn(FakeChatModel([FakeReply("Hello there, fan.")]), "Hi")
+    # The first reply is sent back to be checked (NUDGE); the second is the answer.
+    events = turn(FakeChatModel([FakeReply("Hi."), FakeReply("Hello there, fan.")]), "Hi")
     assert [event.text for event in events if isinstance(event, AnswerDelta)] == [
         "Hello",
         " there, fan.",
     ]
-    assert events[-1] == TurnDone("Hello there, fan.", (), False, 0, 0, 100, ANY)
+    assert events[-1] == TurnDone("Hello there, fan.", (), False, 0, 0, 200, ANY)
 
 
 def test_tool_call_runs_and_its_result_goes_back_to_the_model() -> None:
@@ -300,7 +302,7 @@ def test_at_most_four_calls_run_in_one_round() -> None:
 
 
 def test_an_answer_cut_off_at_the_length_limit_says_so() -> None:
-    model = FakeChatModel([FakeReply("Thor ends with Loki", cut_off=True)])
+    model = FakeChatModel([FakeReply("Thor ends with Loki", cut_off=True)] * 2)
     events = turn(model)
     result = done(events)
     assert result.answer == "Thor ends with Loki\n\n" + CUT_OFF_NOTE
@@ -309,8 +311,8 @@ def test_an_answer_cut_off_at_the_length_limit_says_so() -> None:
 
 
 def test_empty_answer_gets_fallback_text() -> None:  # Review Focus 4
-    assert done(turn(FakeChatModel([FakeReply("")]))).answer == EMPTY_ANSWER
-    assert done(turn(FakeChatModel([FakeReply("  ")]))).answer.endswith(EMPTY_ANSWER)
+    assert done(turn(FakeChatModel([FakeReply("")] * 2))).answer == EMPTY_ANSWER
+    assert done(turn(FakeChatModel([FakeReply("  ")] * 2))).answer.endswith(EMPTY_ANSWER)
 
 
 def test_text_before_a_tool_call_is_shown_but_not_sent_back() -> None:
@@ -323,6 +325,45 @@ def test_text_before_a_tool_call_is_shown_but_not_sent_back() -> None:
     events = turn(model)
     assert answer_text(events) == done(events).answer == "Let me check.\n\nDone now."
     assert model.calls[1].messages[-2].content == ""
+
+
+# --- The check on a first answer without tools (stage 5, round 8) -------------------------
+# A first reply that calls no tool is usually an answer from memory, so it isn't shown:
+# the model is asked once to check it with the tools. Tests whose model answers straight
+# away therefore script two replies.
+
+
+def test_an_answer_without_tools_is_checked_once() -> None:
+    model = FakeChatModel(
+        [FakeReply("Paris."), call_tool("get_title", title="Copper Falcon"), FakeReply("Done.")]
+    )
+    events = turn(model)
+    assert answer_text(events) == done(events).answer == "Done."
+    second = model.calls[1].messages
+    assert second[-2:] == [ChatMessage("assistant", "Paris."), ChatMessage("user", NUDGE)]
+    assert done(events).tool_rounds == 1
+
+
+def test_the_check_happens_only_once() -> None:
+    model = FakeChatModel([FakeReply("A."), FakeReply("B.")])
+    assert done(turn(model)).answer == "B."
+    assert len(model.calls) == 2
+
+
+def test_a_first_reply_with_tools_is_not_held_back() -> None:
+    model = FakeChatModel(
+        [
+            FakeReply("Let me check.", (ToolCall("get_title", {"title": "Copper Falcon"}),)),
+            FakeReply("Done now."),
+        ]
+    )
+    events = turn(model)
+    # Its text comes in the pieces the model sent, before the tool runs, and no check.
+    kinds = [
+        event.text if isinstance(event, AnswerDelta) else type(event).__name__ for event in events
+    ]
+    assert kinds == ["Let me", " check.", "ToolStep", "\n\n", "Done", " now.", "TurnDone"]
+    assert len(model.calls) == 2
 
 
 @dataclass
@@ -440,7 +481,7 @@ def test_history_is_trimmed_and_old_tool_messages_are_dropped() -> None:
             history.append(ChatMessage("tool", "{}", tool_name="search"))
         history.append(ChatMessage("assistant", f"A{number}"))
 
-    model = FakeChatModel([FakeReply("Hi.")])
+    model = FakeChatModel([FakeReply("Hi.")] * 2)  # the second answers the check (NUDGE)
     turn(model, "Q8", history)
     sent = model.calls[0].messages
     # The earlier turns are in the system prompt's digest, not in the message list.
@@ -459,7 +500,7 @@ def test_earlier_turns_go_into_the_system_prompt() -> None:  # Review Focus 1
         ChatMessage("user", "Who played Mira Vale?"),
         ChatMessage("assistant", "Ada Stone."),
     ]
-    model = FakeChatModel([FakeReply("Two more.")])
+    model = FakeChatModel([FakeReply("Two more.")] * 2)  # the second answers the check (NUDGE)
     turn(model, "Which other movies is she in?", history)
     sent = model.calls[0].messages
     assert [message.role for message in sent] == ["system", "user"]
@@ -489,7 +530,7 @@ def test_trim_history_keeps_everything_when_short() -> None:
 
 
 def test_system_prompt_states_the_rules_and_todays_date() -> None:
-    model = FakeChatModel([FakeReply("Hi.")])
+    model = FakeChatModel([FakeReply("Hi.")] * 2)  # the second answers the check (NUDGE)
     turn(model)
     prompt = model.calls[0].messages[0]
     assert prompt.role == "system" and prompt.content.startswith("You are MCU Guide.")

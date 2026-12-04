@@ -9,7 +9,8 @@ One turn goes like this:
 
 1. The model gets the system prompt (with a digest of the recent conversation) and the
    question.
-2. It answers with text, or asks for tool calls.
+2. It answers with text, or asks for tool calls. A first answer that calls no tool isn't
+   shown: the model is asked once to check it with the tools (NUDGE).
 3. Tool calls run, their results go back to the model, and it gets another go: one
    "round". After MAX_TOOL_ROUNDS rounds, or once the results fill the model's context,
    it must answer with what it has.
@@ -62,6 +63,10 @@ UNSEEN_REF = (
     "Not run: {refs} didn't come from a tool result for this question. "
     "Find the ref with search first, or pass the exact name."
 )
+# Sent once, as a user message, after a first reply that called no tool. In the stage 4
+# baseline, 17 of 135 runs answered without any tool call: from memory, which the rules
+# forbid (stage 5, round 8).
+NUDGE = "Check this with the tools before you answer."
 INCOMPLETE_NOTE = "(This answer may be incomplete: I stopped after 6 rounds of tool calls.)"
 FULL_CONTEXT_NOTE = (
     "(This answer may be incomplete: I stopped looking things up because the results "
@@ -128,6 +133,7 @@ def run_turn(
     rounds = 0
     calls = 0
     prompt_tokens: int | None = None
+    checked = False  # a first reply without tools has been sent back with NUDGE
     out_of_room = False  # a result was left out for lack of room, so no more tools run
     # Every ref the model has read in this turn: in the question, or in a tool result that
     # went into the prompt (errors included: an ambiguous name's error lists candidates).
@@ -141,9 +147,22 @@ def run_turn(
         # allowed: Ollama reuses its cache only for a prompt that keeps its beginning.
         # `yield from` passes the round's AnswerDelta events straight on to our caller,
         # then gives back what the round returned.
-        reply = yield from _model_round(model, messages, tools.definitions, after_text=answer != "")
-        answer += reply.text
+        # The first reply waits until it is complete: only then do we know whether it
+        # calls a tool, and one that doesn't is sent back instead of shown.
+        hold = rounds == 0 and not checked
+        reply = yield from _model_round(
+            model, messages, tools.definitions, after_text=answer != "", show=not hold
+        )
         prompt_tokens = reply.prompt_tokens if reply.prompt_tokens is not None else prompt_tokens
+        if hold and not reply.tool_calls:
+            checked = True
+            messages += [ChatMessage("assistant", reply.text), ChatMessage("user", NUDGE)]
+            continue
+        if hold:
+            # It calls a tool, so its text (if any) is shown after all, in its pieces.
+            for piece in reply.pieces:
+                yield AnswerDelta(piece)
+        answer += reply.text
 
         if reply.tool_calls and rounds < MAX_TOOL_ROUNDS and not out_of_room:
             # The text before a tool call is shown but not sent back: with text, qwen3's
@@ -258,6 +277,7 @@ class _Reply:
     """What one model call produced."""
 
     text: str  # the text it showed, including any "\n\n" put before it
+    pieces: tuple[str, ...]  # the same text, in the pieces it streamed in
     tool_calls: tuple[ToolCall, ...]
     prompt_tokens: int | None
     cut_off: bool  # it stopped at the length limit
@@ -268,23 +288,25 @@ def _model_round(
     messages: Sequence[ChatMessage],
     tools: Sequence[Mapping[str, Any]],
     after_text: bool,
+    show: bool = True,
 ) -> Generator[AnswerDelta, None, _Reply]:
     """Streams one model call: yields its text as AnswerDelta events and returns the
     whole reply. With `after_text`, the first piece is set apart from the earlier text
-    by an empty line."""
-    shown = ""
+    by an empty line. With `show=False`, nothing is yielded: the caller decides later
+    whether to show the reply's pieces."""
+    pieces: list[str] = []
     calls: list[ToolCall] = []
     prompt_tokens = None
     cut_off = False
     for chunk in model.stream_chat(messages, tools):
         if chunk.text:
-            if not shown and after_text:
-                shown += "\n\n"
-                yield AnswerDelta("\n\n")
-            shown += chunk.text
-            yield AnswerDelta(chunk.text)
+            new = ["\n\n", chunk.text] if not pieces and after_text else [chunk.text]
+            pieces += new
+            if show:
+                for piece in new:
+                    yield AnswerDelta(piece)
         calls.extend(chunk.tool_calls)
         if chunk.prompt_tokens is not None:
             prompt_tokens = chunk.prompt_tokens
         cut_off = cut_off or chunk.cut_off
-    return _Reply(shown, tuple(calls), prompt_tokens, cut_off)
+    return _Reply("".join(pieces), tuple(pieces), tuple(calls), prompt_tokens, cut_off)

@@ -64,7 +64,7 @@ def test_run_case_records_steps_results_and_answer(catalog_session: Session) -> 
 
 
 def test_history_goes_before_the_question() -> None:
-    model = FakeChatModel([FakeReply("In 2010.")])
+    model = FakeChatModel([FakeReply("In 2010.")] * 2)  # the second answers the check (NUDGE)
     question = ask(
         "And the second one?",
         Turn(question="When did Copper Falcon come out?", answer="In 2008."),
@@ -159,7 +159,11 @@ def eval_parts(catalog_session: Session) -> tuple[list[ClosingFake], list[int], 
 
     def make_model(seed: int) -> ClosingFake:
         seeds.append(seed)
-        model = ClosingFake([FakeReply("It came out in 2010."), FakeReply("Rowan Pike plays her.")])
+        # Each answer twice: the loop sends a first answer without tools back once to be
+        # checked (NUDGE), and the fake answers the same again.
+        model = ClosingFake(
+            [FakeReply("It came out in 2010.")] * 2 + [FakeReply("Rowan Pike plays her.")] * 2
+        )
         models.append(model)
         return model
 
