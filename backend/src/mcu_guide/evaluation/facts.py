@@ -43,9 +43,9 @@ NOT_FOUND_PATTERNS = (
     r"\black(s|ing)?\b",
     r"\bnothing\b[^.]{0,40}\b(data|database|records|tools?)\b",
     r"\b(isn't|is not|aren't|are not)\s+something\b",
-    # "not available", "isn't listed", "hasn't been recorded": "not" or a short "n't",
-    # then the word.
-    r"(\bnot|n't)\s+(yet\s+)?(been\s+)?"
+    # "not available", "isn't listed", "hasn't been recorded", "not explicitly provided":
+    # "not" or a short "n't", then the word, maybe with an adverb before it.
+    r"(\bnot|n't)\s+(yet\s+)?(been\s+)?((explicitly|directly|specifically|clearly)\s+)?"
     r"(available|found|listed|included|mentioned|provided|specified|stated|tracked|recorded)\b",
     # "isn't in the data", "not part of the MCU Guide's data". The data word keeps
     # "Thanos isn't in Iron Man" out.

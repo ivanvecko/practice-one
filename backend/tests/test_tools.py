@@ -284,6 +284,83 @@ def test_get_watch_order_story_with_not_placed(toolbox: Toolbox) -> None:
     ]
     assert result.summary == "MCU in story order: titles 1–4 of 4"
     assert result.sources == (Source("continuity:MCU", "MCU titles in story order"),)
+    assert "earlier" not in data and "later" not in data  # the whole list fits
+
+
+def test_get_watch_order_says_how_to_see_later_titles(
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order")
+    assert [t["n"] for t in data["titles"]] == [1, 2]
+    assert data["later"] == {
+        "titles": data["total"] - 2,
+        "next_call": {"continuity": "MCU", "order": "release", "after": data["titles"][-1]["ref"]},
+    }
+    assert "earlier" not in data
+
+
+def test_get_watch_order_says_how_to_see_earlier_titles(  # Review Focus 4
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fourth = run(toolbox, "get_watch_order", order="story")["titles"][3]["ref"]
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order", order="story", before=fourth)
+    assert [t["n"] for t in data["titles"]] == [2, 3]
+    assert data["earlier"] == {
+        "titles": 1,
+        "next_call": {"continuity": "MCU", "order": "story", "before": data["titles"][0]["ref"]},
+    }
+
+
+def test_get_watch_order_before_a_title_offers_nothing_after_the_window(
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Everything after the window is the asked-for title and later ones: outside the
+    # question, so no "later" hint (found by the PR #5 review).
+    fourth = run(toolbox, "get_watch_order", order="story")["titles"][3]["ref"]
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order", order="story", before=fourth)
+    assert [t["n"] for t in data["titles"]] == [2, 3]
+    assert "later" not in data
+
+
+def test_get_watch_order_after_a_title_offers_nothing_before_the_window(
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = run(toolbox, "get_watch_order")["titles"][0]["ref"]
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order", after=first)
+    assert [t["n"] for t in data["titles"]] == [2, 3]
+    assert "earlier" not in data
+    assert data["later"]["titles"] == 2
+
+
+def test_get_watch_order_pages_between_two_titles_without_passing_the_second(
+    toolbox: Toolbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refs = [t["ref"] for t in run(toolbox, "get_watch_order")["titles"]]  # 5 in release order
+    monkeypatch.setattr("mcu_guide.agent.tools.WATCH_LIMIT", 2)
+    data = run(toolbox, "get_watch_order", after=refs[0], before=refs[4])
+    assert [t["ref"] for t in data["titles"]] == refs[1:3]
+    assert "earlier" not in data
+    assert data["later"] == {
+        "titles": 1,
+        "next_call": {"continuity": "MCU", "order": "release", "after": refs[2], "before": refs[4]},
+    }
+    rest = run(toolbox, "get_watch_order", **data["later"]["next_call"])
+    assert [t["ref"] for t in rest["titles"]] == [refs[3]]
+    assert "earlier" not in rest and "later" not in rest
+
+
+def test_watch_order_definition_explains_paging() -> None:
+    [definition] = [
+        d["function"] for d in TOOL_DEFINITIONS if d["function"]["name"] == "get_watch_order"
+    ]
+    assert "next_call" in definition["description"]
+    parameters = definition["parameters"]["properties"]
+    assert "starting with the very next title" in parameters["after"]["description"]
+    assert "ending with the title right before it" in parameters["before"]["description"]
 
 
 def test_get_watch_order_after_a_title_and_in_release_order(toolbox: Toolbox) -> None:

@@ -72,6 +72,16 @@ def parse_ref(text: str) -> Ref | None:
     return None
 
 
+# Any of the four ref shapes inside a longer text. (?!\d) keeps "title:movie:1" from
+# matching the start of "title:movie:12".
+_ANY_REF = re.compile(r"\b(?:title:(?:movie|show)|character|actor|wiki):\d+(?!\d)")
+
+
+def find_refs(text: str) -> frozenset[str]:
+    """Every ref in `text`, for example in a tool result's JSON or in an error message."""
+    return frozenset(_ANY_REF.findall(text))
+
+
 def continuity_ref(name: str) -> str:
     """The source ref for a continuity's title list, for example "continuity:MCU"."""
     return f"continuity:{name}"

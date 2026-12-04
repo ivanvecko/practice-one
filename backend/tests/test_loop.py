@@ -31,6 +31,7 @@ from mcu_guide.agent.loop import (
     trim_history,
 )
 from mcu_guide.agent.model import ChatMessage, ChatModelError, ToolCall
+from mcu_guide.agent.prompt import EARLIER_HEADING, SYSTEM_PROMPT, system_prompt
 from mcu_guide.agent.tools import TOOL_DEFINITIONS, Toolbox, ToolResult
 from tests.fakes.chat_model import FakeChatModel, FakeReply, call_tool
 from tests.fakes.embedder import FakeEmbedder
@@ -118,21 +119,21 @@ def test_answer_without_tools_streams_text_and_finishes() -> None:
 
 def test_tool_call_runs_and_its_result_goes_back_to_the_model() -> None:
     model = FakeChatModel(
-        [call_tool("get_title", title="title:movie:1"), FakeReply("It came out in 2008.")]
+        [call_tool("get_title", title="Copper Falcon"), FakeReply("It came out in 2008.")]
     )
     events = turn(model, "When did Copper Falcon come out?")
     [step] = steps(events)
     assert (step.round, step.tool, step.arguments, step.summary, step.ok) == (
         1,
         "get_title",
-        {"title": "title:movie:1"},
+        {"title": "Copper Falcon"},
         "Copper Falcon (2008 movie, MCU)",
         True,
     )
     assert step.duration_ms >= 0
     second = model.calls[1].messages
     assert second[-2] == ChatMessage(
-        "assistant", "", (ToolCall("get_title", {"title": "title:movie:1"}),)
+        "assistant", "", (ToolCall("get_title", {"title": "Copper Falcon"}),)
     )
     assert second[-1] == ChatMessage("tool", '{"ref":"title:movie:1"}', tool_name="get_title")
     assert done(events).sources == (TITLE_SOURCE,)
@@ -142,9 +143,9 @@ def test_tool_call_runs_and_its_result_goes_back_to_the_model() -> None:
 
 def test_several_calls_in_one_round_run_in_order_and_sources_are_deduplicated() -> None:
     calls = (
-        ToolCall("get_title", {"title": "title:movie:1"}),
-        ToolCall("get_cast", {"title": "title:movie:1"}),
-        ToolCall("get_appearances", {"who": "character:1"}),
+        ToolCall("get_title", {"title": "Copper Falcon"}),
+        ToolCall("get_cast", {"title": "Copper Falcon"}),
+        ToolCall("get_appearances", {"who": "Mira Vale"}),
     )
     tools = ScriptedTools()
     events = turn(FakeChatModel([FakeReply(tool_calls=calls), FakeReply("Done.")]), tools=tools)
@@ -315,13 +316,183 @@ def test_empty_answer_gets_fallback_text() -> None:  # Review Focus 4
 def test_text_before_a_tool_call_is_shown_but_not_sent_back() -> None:
     model = FakeChatModel(
         [
-            FakeReply("Let me check.", (ToolCall("get_title", {"title": "title:movie:1"}),)),
+            FakeReply("Let me check.", (ToolCall("get_title", {"title": "Copper Falcon"}),)),
             FakeReply("Done now."),
         ]
     )
     events = turn(model)
     assert answer_text(events) == done(events).answer == "Let me check.\n\nDone now."
     assert model.calls[1].messages[-2].content == ""
+
+
+def test_text_before_a_tool_call_streams_before_the_tool_runs() -> None:
+    model = FakeChatModel(
+        [
+            FakeReply("Let me check.", (ToolCall("get_title", {"title": "Copper Falcon"}),)),
+            FakeReply("Done now."),
+        ]
+    )
+    events = turn(model)
+    # Its text comes in the pieces the model sent, before the tool runs.
+    kinds = [
+        event.text if isinstance(event, AnswerDelta) else type(event).__name__ for event in events
+    ]
+    assert kinds == ["Let me", " check.", "ToolStep", "\n\n", "Done", " now.", "TurnDone"]
+    assert len(model.calls) == 2
+
+
+@dataclass
+class ResultTools:
+    """Real tool definitions, and the result given here for each tool name."""
+
+    results: dict[str, ToolResult]
+    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    @property
+    def definitions(self) -> Sequence[Mapping[str, Any]]:
+        return TOOL_DEFINITIONS
+
+    def run(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:
+        self.calls.append((name, dict(arguments)))
+        return self.results[name]
+
+
+FOUND_FALCON = ToolResult('{"matches":[{"ref":"title:movie:1"}]}', "1 match")
+FALCON_DETAILS = ToolResult('{"ref":"title:movie:1"}', TITLE_SOURCE.label, (TITLE_SOURCE,))
+NO_PASSAGES = ToolResult('{"passages":[]}', "no passages")
+
+
+def test_a_ref_the_model_has_not_seen_is_refused() -> None:
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    model = FakeChatModel([call_tool("get_title", title="title:movie:1"), FakeReply("Sorry.")])
+    [step] = steps(turn(model, tools=tools))
+    assert tools.calls == []
+    assert not step.ok
+    refusal = model.calls[1].messages[-1]
+    assert refusal.role == "tool"
+    assert "title:movie:1" in refusal.content and "search" in refusal.content
+
+
+def test_an_unseen_ref_inside_a_list_is_refused() -> None:
+    tools = ResultTools({"search_plots": NO_PASSAGES})
+    model = FakeChatModel(
+        [call_tool("search_plots", question="q", titles=["title:movie:9"]), FakeReply("No.")]
+    )
+    [step] = steps(turn(model, tools=tools))
+    assert tools.calls == [] and not step.ok
+    assert "title:movie:9" in model.calls[1].messages[-1].content
+
+
+def test_a_refused_ref_stays_unseen() -> None:
+    # The refusal names the guessed ref. That doesn't make it a ref a tool gave: a retry,
+    # in the same reply or the next one, is refused too (found by the stage 5 review).
+    tools = ResultTools({"get_title": FALCON_DETAILS, "get_cast": FALCON_DETAILS})
+    guess = ToolCall("get_title", {"title": "title:movie:3"})
+    model = FakeChatModel(
+        [
+            FakeReply(tool_calls=(guess, ToolCall("get_cast", {"title": "title:movie:3"}))),
+            FakeReply(tool_calls=(guess,)),
+            FakeReply("Sorry."),
+        ]
+    )
+    events = turn(model, tools=tools)
+    assert tools.calls == []
+    assert [step.ok for step in steps(events)] == [False, False, False]
+
+
+def test_a_ref_echoed_from_the_calls_own_arguments_stays_unseen() -> None:
+    # A guessed ref inside a name isn't a ref, so the call runs, and the tool's "not found"
+    # error quotes the name back. The guess must not become seen through that echo, but a
+    # candidate the error lists is fine (found by the PR #5 review).
+    not_found = ToolResult(
+        '{"error":"Nothing is named exactly \'Iron Man (title:movie:3)\'. '
+        'Closest matches: title:movie:1 Copper Falcon (2008 movie, MCU)."}',
+        "error: nothing is named exactly that",
+        ok=False,
+    )
+    tools = ResultTools({"get_title": not_found})
+    model = FakeChatModel(
+        [
+            call_tool("get_title", title="Iron Man (title:movie:3)"),
+            FakeReply(
+                tool_calls=(
+                    ToolCall("get_title", {"title": "title:movie:3"}),
+                    ToolCall("get_title", {"title": "title:movie:1"}),
+                )
+            ),
+            FakeReply("Sorry."),
+        ]
+    )
+    events = turn(model, tools=tools)
+    assert steps(events)[1].summary.startswith("error: Not run: title:movie:3 didn't come")
+    assert tools.calls == [
+        ("get_title", {"title": "Iron Man (title:movie:3)"}),
+        ("get_title", {"title": "title:movie:1"}),
+    ]
+
+
+def test_a_ref_from_an_earlier_result_is_accepted() -> None:
+    tools = ResultTools({"search": FOUND_FALCON, "get_title": FALCON_DETAILS})
+    model = FakeChatModel(
+        [
+            call_tool("search", query="falcon"),
+            call_tool("get_title", title="title:movie:1"),
+            FakeReply("2008."),
+        ]
+    )
+    events = turn(model, tools=tools)
+    assert [name for name, _ in tools.calls] == ["search", "get_title"]
+    assert all(step.ok for step in steps(events))
+
+
+def test_a_seen_ref_is_accepted_with_brackets_or_quotes() -> None:  # Review Focus 2
+    tools = ResultTools({"search": FOUND_FALCON, "search_plots": NO_PASSAGES})
+    model = FakeChatModel(
+        [
+            call_tool("search", query="falcon"),
+            call_tool("search_plots", question="q", titles=['["title:movie:1"]']),
+            FakeReply("Nothing."),
+        ]
+    )
+    turn(model, tools=tools)
+    assert [name for name, _ in tools.calls] == ["search", "search_plots"]
+
+
+def test_refs_in_an_error_result_count_as_seen() -> None:  # Review Focus 3
+    ambiguous = ToolResult(
+        '{"error":"Several titles match: title:movie:1 X, title:movie:2 Y"}',
+        "error: several titles match",
+        ok=False,
+    )
+    tools = ResultTools({"get_title": ambiguous})
+    model = FakeChatModel(
+        [
+            call_tool("get_title", title="Copper"),
+            call_tool("get_title", title="title:movie:2"),
+            FakeReply("Done."),
+        ]
+    )
+    turn(model, tools=tools)
+    assert tools.calls == [
+        ("get_title", {"title": "Copper"}),
+        ("get_title", {"title": "title:movie:2"}),
+    ]
+
+
+def test_names_are_never_refused() -> None:
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    turn(
+        FakeChatModel([call_tool("get_title", title="Copper Falcon"), FakeReply("2008.")]),
+        tools=tools,
+    )
+    assert tools.calls == [("get_title", {"title": "Copper Falcon"})]
+
+
+def test_a_ref_in_the_question_counts_as_seen() -> None:
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    model = FakeChatModel([call_tool("get_title", title="title:movie:1"), FakeReply("2008.")])
+    turn(model, "What is title:movie:1?", tools=tools)
+    assert tools.calls == [("get_title", {"title": "title:movie:1"})]
 
 
 def test_history_is_trimmed_and_old_tool_messages_are_dropped() -> None:
@@ -336,23 +507,66 @@ def test_history_is_trimmed_and_old_tool_messages_are_dropped() -> None:
     model = FakeChatModel([FakeReply("Hi.")])
     turn(model, "Q8", history)
     sent = model.calls[0].messages
-    assert len(sent) == 14
-    assert sent[0].role == "system"
-    assert [message.content for message in sent[1:]] == [
-        "Q2",
-        "A2",
-        "Q3",
-        "A3",
-        "Q4",
-        "A4",
-        "Q5",
-        "A5",
-        "Q6",
-        "A6",
-        "Q7",
-        "A7",
-        "Q8",
+    # The earlier turns are a digest in the question's message, not messages of their own.
+    assert [message.role for message in sent] == ["system", "user"]
+    lines = sent[1].content.splitlines()
+    digest = lines[lines.index(EARLIER_HEADING) + 1 : lines.index("New question: Q8")]
+    expected = [(f"User: Q{number}", f"You: A{number}") for number in range(2, 8)]
+    assert digest == [line for pair in expected for line in pair] + [""]
+    assert "{}" not in sent[1].content  # the old tool result stays out
+
+
+def test_earlier_turns_go_before_the_question_in_its_message() -> None:  # Review Focus 1
+    history = [
+        ChatMessage("user", "When did Copper Falcon come out?"),
+        ChatMessage("assistant", "In 2008."),
+        ChatMessage("user", "Who played Mira Vale?"),
+        ChatMessage("assistant", "Ada Stone."),
     ]
+    model = FakeChatModel([FakeReply("Two more.")])
+    turn(model, "Which other movies is she in?", history)
+    sent = model.calls[0].messages
+    assert [message.role for message in sent] == ["system", "user"]
+    assert sent[0].content == system_prompt(TODAY)
+    assert sent[1].content == "\n".join(
+        [
+            EARLIER_HEADING,
+            "User: When did Copper Falcon come out?",
+            "You: In 2008.",
+            "User: Who played Mira Vale?",
+            "You: Ada Stone.",
+            "",
+            "New question: Which other movies is she in?",
+        ]
+    )
+
+
+def test_the_system_prompt_is_the_same_with_or_without_history() -> None:
+    # qwen3's template puts the tool list after the system prompt. A system prompt that
+    # changed every turn would make Ollama read the tool list again on every follow-up
+    # (about 3.5 s on the owner's Mac, measured in the PR #5 review).
+    alone = FakeChatModel([FakeReply("Hi.")])
+    turn(alone, "Q1")
+    following = FakeChatModel([FakeReply("Hi.")])
+    turn(following, "Q2", [ChatMessage("user", "Q1"), ChatMessage("assistant", "A1")])
+    assert following.calls[0].messages[0] == alone.calls[0].messages[0]
+
+
+def test_without_history_the_question_is_sent_alone() -> None:
+    model = FakeChatModel([FakeReply("Hi.")])
+    turn(model, "Who played Mira Vale?")
+    assert model.calls[0].messages[1] == ChatMessage("user", "Who played Mira Vale?")
+    assert system_prompt(TODAY) == SYSTEM_PROMPT.format(today="2026-12-02")
+
+
+def test_a_ref_in_an_earlier_turn_is_not_seen() -> None:
+    # The digest is part of the question's message, but only the question itself counts:
+    # earlier turns' results are gone, so their refs must be looked up again.
+    tools = ResultTools({"get_title": FALCON_DETAILS})
+    history = [ChatMessage("user", "Q1"), ChatMessage("assistant", "That is title:movie:1.")]
+    model = FakeChatModel([call_tool("get_title", title="title:movie:1"), FakeReply("Sorry.")])
+    [step] = steps(turn(model, "And its cast?", history, tools=tools))
+    assert tools.calls == [] and not step.ok
 
 
 def test_trim_history_keeps_everything_when_short() -> None:

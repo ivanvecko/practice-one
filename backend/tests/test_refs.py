@@ -8,9 +8,17 @@ from mcu_guide.services.refs import (
     Ref,
     TitleRef,
     continuity_ref,
+    find_refs,
     format_ref,
     parse_ref,
 )
+
+
+def test_find_refs_lists_every_ref_in_a_text() -> None:
+    text = '{"ref":"title:movie:12","x":["character:3"]} wiki:5 and title:show:1'
+    assert find_refs(text) == {"title:movie:12", "character:3", "wiki:5", "title:show:1"}
+    assert "title:movie:1" not in find_refs("title:movie:12")
+    assert find_refs("Iron Man, actor:, title:film:2") == frozenset()
 
 
 def test_format_and_parse_round_trip() -> None:
