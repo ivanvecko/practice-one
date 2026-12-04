@@ -145,7 +145,8 @@ Pass rates are per category over 5 seeds. Flags are counted in runs. The design 
 | 5 | chat model qwen3.5:9b (round 3's agent) | no (3.5× slower) | 67% | 100% | 73% | 60% | 49% | 40% | 95% | 11 | 13 | 15 | 25 | 0/1/5 | 24% | 2/15 | 74.0 |
 | 6 | the prompt's rules rewritten (tool routing, grounding, MCU first) | no | 53% | 93% | 67% | 27% | 31% | 10% | 100% | 11 | 42 | 27 | 65 | 0/0/5 | 20% | 5/15 | 19.3 |
 | 7 | plot search leaves out article introductions | no | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 10 | 31 | 26 | 42 | 0/0/5 | 20% | 5/15 | 21.0 |
-| 8 | a first answer without tools is sent back once to be checked | yes | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 0 | 30 | 16 | 42 | 0/0/5 | 20% | 0/15 | 22.3 |
+| 8 | a first answer without tools is sent back once to be checked | yes, then dropped (owner, after review) | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 0 | 30 | 16 | 42 | 0/0/5 | 20% | 0/15 | 22.3 |
+| review | PR #5 review: round 8 dropped, digest in the question, watch-order paging inside the asked range, echoed refs stay unseen | yes (the agent now) | 59% | 100% | 70% | 27% | 43% | 25% | 100% | 10 | 30 | 26 | 42 | 0/0/5 | 20% | 5/15 | 20.3 |
 
 ### Round 0: the same agent again (2026-12-03)
 
@@ -173,7 +174,10 @@ Pass rates are per category over 5 seeds. Flags are counted in runs. The design 
   - `conv-pepper` now calls get_appearances in every run, with no flags (5/5).
   - `conv-gamora` calls search_plots in every run, but the passages rarely hold the facts asked for (1/5), so it is now a retrieval failure, not a memory one.
   - `conv-hemsworth-age` passes 5/5, but still without a tool call: it says the data has no age without checking.
-- **Time:** conversation runs now take 8.2 s on average (3.6 s before), because they look things up. Other runs are unchanged (8.1 s). The system prompt can no longer be reused from Ollama's cache between turns, but no slowdown shows.
+- **Time:** conversation runs now take 8.2 s on average (3.6 s before), mostly because they look things up. Other runs are unchanged (8.1 s).
+  - **Corrected after the PR #5 review:** this entry first said that no slowdown shows. There was one, hidden inside that 8.2 s.
+  - qwen3's template puts the tool list after the system prompt. So a system prompt that changes every turn makes Ollama read the tool list (about 730 tokens) again before every follow-up. Measured on the owner's Mac, that is 3.7–3.8 s per turn, against 0.3 s before.
+  - The review moved the digest into the question's message (see "After the PR #5 review" below).
 - **Hand checks:** `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call. `first-after-endgame` had no passes to check.
 
 ### Round 2: refuse refs the model hasn't seen in this turn (2026-12-03): kept
@@ -284,8 +288,16 @@ Pass rates are per category over 5 seeds. Flags are counted in runs. The design 
   - `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call.
   - The four `first-after-endgame` passes name Spider-Man: Far From Home as the first.
 
-### Round 8: a first answer without tools is sent back once to be checked (2026-12-03): kept
+### Round 8: a first answer without tools is sent back once to be checked (2026-12-03): kept, then dropped by the owner (2026-12-04)
 
+- **Dropped after the PR #5 review:**
+  - **What it bought:** it changed none of the 135 final answers (all are word for word round 3's). Its gains were flags on 10 runs that already passed, and the target moves almost by construction.
+  - **What it cost:**
+    - a hidden first reply, at worst up to the 1,024-token cap, which is about 45 s at qwen3:8b's 22.5 tokens a second on the owner's Mac;
+    - an extra call on small talk;
+    - no word-by-word text before a tool call;
+    - nothing in the eval records when it fires.
+  - The owner dropped it, and the code is back to round 3's loop. The entry below is kept as it was written.
 - **Trigger:** 10 runs in round 3 answered without any tool call (the plan's trigger is 5).
 - **Change:** in `run_turn` (`agent/loop.py`), the first reply of a turn waits until it is complete. If it calls no tool, it isn't shown: the loop adds it, then the user message "Check this with the tools before you answer.", and asks once more. Every later reply streams as before.
 - **Target:** runs without tools down by half or more. **Result: 10 → 0.** Kept.
@@ -301,3 +313,28 @@ Pass rates are per category over 5 seeds. Flags are counted in runs. The design 
 - **Hand checks:**
   - No pass came without a tool call.
   - The four `first-after-endgame` passes name Spider-Man: Far From Home as the first.
+
+### After the PR #5 review (2026-12-04)
+
+- **Changes** (commit `62afd7d`), each test-first:
+  - **Round 8 is dropped** (the owner's decision), so the loop is round 3's again.
+  - **The digest moved** from the system prompt into the question's message. It comes after the digest heading and before "New question: …" (`agent/prompt.py` `question_message`). The system prompt and the tool list are now the same in every turn.
+  - **Watch-order paging stays in range.** get_watch_order's paging hints count only titles inside after/before, and "later" keeps the before bound (`services/titles.py`, `agent/tools.py`). The tool's description is unchanged.
+  - **Echoed refs stay unseen.** A ref in a call's own arguments doesn't become "seen" when the call's error quotes it back (`agent/loop.py`).
+- **Result: 80 of 135, the same as rounds 3 and 8.**
+  - Every category, flag, design example and owner question matches round 3, and no run's verdict or flags changed.
+  - Conversation runs without tools: 5/15. Round 1's target (at most 6) still holds.
+- **What moved:** 14 answers are worded differently, all with the same verdict.
+  - `conv-pepper` and `conv-gamora`, 5 each: because the digest moved.
+  - `endgame-story-order`, 4 of 5:
+    - its last watch-order result no longer offers the titles after Endgame;
+    - the calls are the same;
+    - it still reads only the 30 titles just before Endgame (0/5).
+  - The other 24 questions gave round 3's answers word for word. That includes `first-after-endgame`, whose results lost their "earlier" hint.
+  - 32 runs had a ref refused, as in round 3, and the echo rule never fired.
+- **Time:** 20.3 min (round 3: 21.0, round 8: 22.3).
+  - Conversation runs average 9.0 s (10.0 s in round 3). In the eval they now share Ollama's cache with the question before them.
+  - In the chat, a follow-up turn reads its prompt in 0.3–0.5 s instead of 3.7–3.8 s (three short turns, measured).
+- **Hand checks:**
+  - `holland-birthday` and `conv-hemsworth-age` passed 5/5 each without a tool call, as in round 3.
+  - The four `first-after-endgame` passes are round 3's answers, which name Spider-Man: Far From Home as the first.
