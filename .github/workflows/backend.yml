@@ -43,7 +43,14 @@ jobs:
         run: psql "postgresql://postgres:postgres@localhost:5432/postgres" -c "create database mcu_guide_test"
 
       - name: Lint, format and types
-        run: make check
+        run: make check-backend
 
       - name: Tests
-        run: make test
+        run: make test-backend
+
+      # The frontend's types are generated from this schema, so it must match the code.
+      - name: OpenAPI schema is up to date
+        working-directory: backend
+        run: |
+          uv run mcu-guide openapi | diff -u ../frontend/src/api/openapi.json - \
+            || { echo "frontend/src/api/openapi.json is out of date: run \`make types\` and commit it."; exit 1; }

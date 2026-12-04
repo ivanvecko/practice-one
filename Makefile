@@ -10,7 +10,8 @@ DATABASES := mcu_guide mcu_guide_test
 # Extra options for `make eval`, for example: make eval ARGS="--category plot".
 ARGS ?=
 
-.PHONY: db-setup migrate import wiki embed chat eval test check fmt
+.PHONY: db-setup migrate import wiki embed chat eval serve web types \
+	test test-backend test-frontend check check-backend check-frontend fmt
 
 ## Create the main and the test database (skips any that already exist).
 db-setup:
@@ -46,14 +47,37 @@ chat:
 eval:
 	cd backend && uv run mcu-guide eval $(ARGS)
 
-## Run the tests (they use the test database).
-test:
+## Serve the chat API for the web app on http://127.0.0.1:8000 (needs Ollama).
+serve:
+	cd backend && uv run mcu-guide serve
+
+## Start the web app on http://localhost:5173 (it needs `make serve` in another terminal).
+web:
+	cd frontend && pnpm install --frozen-lockfile && pnpm dev
+
+## Regenerate the frontend's API types from the backend's schema (after changing api/schemas.py).
+types:
+	cd backend && uv run mcu-guide openapi > ../frontend/src/api/openapi.json
+	cd frontend && pnpm types
+
+## Run all the tests: the backend's (they use the test database) and the frontend's.
+test: test-backend test-frontend
+
+test-backend:
 	cd backend && uv run pytest
 
-## Lint, formatting and type checks, the same as CI.
-check:
+test-frontend:
+	cd frontend && pnpm test
+
+## Lint, formatting and type checks of both halves, the same as CI.
+check: check-backend check-frontend
+
+check-backend:
 	cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy src tests
 
-## Fix formatting and the lint problems ruff can fix by itself.
+check-frontend:
+	cd frontend && pnpm lint && pnpm typecheck
+
+## Fix the backend's formatting and the lint problems ruff can fix by itself.
 fmt:
 	cd backend && uv run ruff format . && uv run ruff check --fix .
