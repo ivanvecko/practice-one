@@ -91,6 +91,20 @@ code {
   font-weight: 600;
 }
 
+.app-header nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+/* On the Chat link while an answer is being written. */
+.busy {
+  margin-left: 0.3rem;
+  color: var(--accent);
+  font-size: 0.7em;
+  vertical-align: 0.15em;
+}
+
 /* One centred column */
 
 main {
@@ -181,6 +195,7 @@ main {
 }
 
 .health-banner {
+  margin-top: 1rem;
   padding: 0.75rem 1rem;
   border: 1px solid var(--warning-border);
   border-radius: 0.5rem;
@@ -291,4 +306,145 @@ main {
   background: var(--background);
   color: var(--text);
   resize: vertical;
+}
+
+/* List pages */
+
+.list-page h1 {
+  margin: 1.5rem 0 1rem;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1rem;
+}
+
+.filters fieldset {
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+/* The legend reads "Kind" to a screen reader; the choices say enough on screen. */
+.filters legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.search {
+  flex: 1 1 16rem;
+  font: inherit;
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--background);
+  color: var(--text);
+}
+
+.list-status,
+.list-range {
+  color: var(--muted);
+}
+
+.list-error {
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--accent);
+  background: var(--surface);
+}
+
+.list-error p {
+  margin: 0 0 0.5rem;
+  white-space: pre-wrap;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  transition: opacity 0.2s;
+}
+
+/* The previous page's rows, while the next page loads. */
+.rows[aria-busy="true"] {
+  opacity: 0.5;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.thumb {
+  flex: none;
+  width: 48px;
+  height: 72px;
+  border-radius: 0.25rem;
+  object-fit: cover; /* fills the box, cropping rather than stretching */
+  background: var(--surface);
+}
+
+.row-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row-name {
+  font-weight: 600;
+}
+
+.alias {
+  margin-left: 0.5rem;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.row-roles .muted {
+  color: var(--muted);
+}
+
+/* The count's hover text explains "up to". */
+.row-details[title] {
+  cursor: help;
+  text-decoration: underline dotted;
+}
+
+.row-details {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.tag {
+  margin-left: 0.5rem;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  vertical-align: 0.1em;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  padding: 1rem 0 2rem;
+}
+
+.pager button:disabled {
+  cursor: default;
+  opacity: 0.5;
 }

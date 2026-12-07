@@ -106,6 +106,7 @@ def _add_titles(session: Session) -> None:
                 box_office_usd=585000000,
                 duration_minutes=126,
                 overview="Mira Vale builds a flying suit.",
+                cover_url="https://images.test/copper-falcon.jpg",
                 **mcu,
             ),
             Title(
@@ -164,6 +165,7 @@ def _add_characters_and_people(session: Session) -> None:
                 continuity="MCU",
                 is_mcu=True,
                 played_by_raw="Rowan Pike, Ellis Thorne",
+                image_url="https://images.test/mira-vale.jpg",
             ),
             Character(
                 id=MIRA_OLD,

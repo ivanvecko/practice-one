@@ -11,11 +11,13 @@ it is added here too. The one event of the API's own is `error`, because the loo
 errors instead of yielding them.
 """
 
+from datetime import date
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, TypeAdapter
 
 from mcu_guide.agent.events import AgentEvent, event_payload
+from mcu_guide.db.models import TitleKind
 
 # A question longer than this is refused (HTTP 422). The page's text box stops at the same
 # length. Real questions are a sentence or two; this only keeps a pasted page of text out
@@ -111,3 +113,82 @@ class HealthReport(BaseModel):
     ok: bool  # every check passed
     chat_model: str  # the configured chat model, for the page's header
     checks: list[HealthCheck]
+
+
+# The list pages (stage 7). Each list endpoint answers one page: the items, how many match
+# over all pages (`total`), and the `offset` and `limit` it was asked for.
+
+
+class Page[ItemT](BaseModel):
+    """One page of a list. Each list has its own named subclass (`TitlePage`, ...), so the
+    OpenAPI schema, and so TypeScript, gets a readable name for it."""
+
+    items: list[ItemT]
+    total: int  # how many match the filters, over all pages
+    offset: int  # how many were skipped before items[0]
+    limit: int  # the most items a page holds
+
+
+class TitleItem(BaseModel):
+    """A movie, or one season of a show."""
+
+    ref: str  # for example "title:movie:1"
+    kind: TitleKind
+    name: str
+    season: int | None
+    release_date: date | None
+    upcoming: bool  # not out yet: dated after today, or not dated at all
+    phase: int | None
+    continuity: str
+    is_mcu: bool
+    cover_url: str | None  # a poster on its image host, for the browser to load
+
+
+class TitlePage(Page[TitleItem]):
+    pass
+
+
+class CharacterItem(BaseModel):
+    ref: str  # for example "character:1"
+    name: str
+    alias: str | None
+    continuity: str
+    is_mcu: bool
+    image_url: str | None
+    actors: list[str]  # everyone MCUAPI says played the role
+    # For a variant of another character, the universe it comes from ("Earth-838"), or
+    # "Unknown"; null for a character that isn't a variant.
+    variant: str | None
+
+
+class CharacterPage(Page[CharacterItem]):
+    pass
+
+
+class ActorRole(BaseModel):
+    """A character an actor played."""
+
+    ref: str
+    name: str
+    continuity: str
+    is_mcu: bool
+    recast: bool  # several actors played it; the data doesn't say who played it where
+    variant: str | None  # as in `CharacterItem`
+
+
+class ActorItem(BaseModel):
+    name: str
+    characters: list[ActorRole]
+    # Titles any of these characters appear in. For a recast role that is every title of
+    # the role, so the actor may be in fewer.
+    title_count: int
+
+
+class ActorPage(Page[ActorItem]):
+    pass
+
+
+class ErrorDetail(BaseModel):
+    """What went wrong, for people. FastAPI's own errors have the same shape."""
+
+    detail: str

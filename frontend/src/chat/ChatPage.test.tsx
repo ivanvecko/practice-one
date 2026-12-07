@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { App } from "../App";
 import { BACKEND_DOWN } from "../api/chat";
 import type { ChatSource, DoneEvent, HealthReport, StepEvent } from "../api/types";
 import { type FakeBackend, installFakeBackend, PASSING_REPORT } from "../test/fakeBackend";
+import { renderApp } from "../test/renderApp";
 import { CONNECTION_LOST } from "./chatState";
 
 const EXAMPLES = [
@@ -36,14 +35,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-
-function renderApp() {
-  render(
-    <MemoryRouter>
-      <App />
-    </MemoryRouter>,
-  );
-}
 
 function questionBox(): HTMLElement {
   return screen.getByRole("textbox", { name: "Question" });
@@ -196,14 +187,14 @@ test("Enter sends, Shift+Enter adds a line, and a blank or second question isn't
 test("shows the chat model in the top bar", async () => {
   renderApp();
   expect(await screen.findByText("qwen3:8b")).toBeTruthy();
-  expect(screen.queryByText("Something the chat needs isn't working:")).toBeNull();
+  expect(screen.queryByText("Something the MCU Guide needs isn't working:")).toBeNull();
 });
 
 test("shows the health problems with a Check again button", async () => {
   backend = installFakeBackend({ health: report({ ollama: false }) });
   renderApp();
   expect(await screen.findByText(/Ollama: Not reachable at http:\/\/localhost:11434/)).toBeTruthy();
-  expect(screen.getByText("Something the chat needs isn't working:")).toBeTruthy();
+  expect(screen.getByText("Something the MCU Guide needs isn't working:")).toBeTruthy();
   backend.health = report({ ollama: true });
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
   await waitFor(() => expect(screen.queryByText(/Ollama: Not reachable/)).toBeNull());
