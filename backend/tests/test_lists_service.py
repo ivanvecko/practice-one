@@ -23,6 +23,7 @@ from tests.fakes.catalog import (
     MIRA_MCU,
     MIRA_OLD,
     NIGHT_MARKET,
+    QUIET_TOWN_POSTER,
     QUIET_TOWN_S1,
     QUIET_TOWN_S2,
     RIVAL,
@@ -70,6 +71,20 @@ def test_titles_come_in_release_order_with_undated_last(catalog_session: Session
     assert page.total == 5
     first = page.items[0]
     assert (first.phase, first.cover_url) == (1, "https://images.test/copper-falcon.jpg")
+
+
+def test_a_title_without_a_cover_shows_its_wikipedia_articles_lead_image(
+    catalog_session: Session,
+) -> None:
+    page = titles(catalog_session)
+    covers = {row.summary.id: row.cover_url for row in page.items}
+    assert covers == {
+        FALCON_2008: "https://images.test/copper-falcon.jpg",  # MCUAPI's cover comes first
+        FALCON_RETURNS: None,  # no cover and no article
+        QUIET_TOWN_S1: QUIET_TOWN_POSTER,  # the seasons share the series article
+        QUIET_TOWN_S2: QUIET_TOWN_POSTER,
+        NIGHT_MARKET: None,  # no cover and no article
+    }
 
 
 def test_titles_match_the_watch_order_tools_release_order(catalog_session: Session) -> None:

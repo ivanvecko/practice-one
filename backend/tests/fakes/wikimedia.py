@@ -35,6 +35,9 @@ class FakeArticle:
     is_disambiguation: bool = False
     # When set, the article has an "Episodes" section (index 1) with this HTML.
     episodes_html: str | None = None
+    # The lead image's file name, such as "Copper_Falcon_poster.jpg". Like a real poster,
+    # it is non-free: the fake only shows it to a request with `pilicense=any`.
+    lead_image: str | None = None
 
 
 @dataclass
@@ -121,7 +124,7 @@ class FakeWikimedia:
         if action == "query" and params.get("generator") == "search":
             return self._search(params["gsrsearch"], int(params.get("gsrlimit", "10")))
         if action == "query" and "titles" in params:
-            return self._query_title(params["titles"])
+            return self._query_title(params["titles"], params)
         if action == "parse":
             return self._parse(int(params["oldid"]), params.get("prop", ""), params.get("section"))
         return _error_body("unknown_action", "The fake Wikipedia can't answer this.")
@@ -141,7 +144,7 @@ class FakeWikimedia:
             pages.append(page)
         return {"batchcomplete": True, "query": {"pages": pages}}
 
-    def _query_title(self, name: str) -> Json:
+    def _query_title(self, name: str, params: httpx.QueryParams) -> Json:
         query: Json = {}
         title = name
         if name in self.redirects:
@@ -167,6 +170,17 @@ class FakeWikimedia:
         }
         if article.is_disambiguation:
             page["pageprops"] = {"disambiguation": ""}
+        wants_image = "pageimages" in params.get("prop", "").split("|")
+        if article.lead_image is not None and wants_image and params.get("pilicense") == "any":
+            # The real API's shape (checked 2026-12-07); its default size is 50.
+            size = int(params.get("pithumbsize", "50"))
+            name = article.lead_image
+            page["thumbnail"] = {
+                "source": f"https://upload.wikimedia.test/thumb/{name}/{size}px-{name}",
+                "width": size * 2 // 3,
+                "height": size,
+            }
+            page["pageimage"] = name
         query["pages"] = [page]
         return {"batchcomplete": True, "query": query}
 

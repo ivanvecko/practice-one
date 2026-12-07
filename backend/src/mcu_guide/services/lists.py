@@ -15,6 +15,9 @@ the few fields only a page shows, such as a poster.
 - **Variants.** MCUAPI keeps a character's variants from other universes as characters of
   their own, with the same name (two Yelena Belovas, four Stephen Stranges). A row says
   which universe a variant comes from, so the two don't look like one listed twice.
+- **Covers.** MCUAPI has no cover for some titles (on the real data 36, among them every
+  Netflix show). For those a row has the lead image of the title's Wikipedia article,
+  usually the same poster.
 """
 
 from collections import defaultdict
@@ -25,7 +28,7 @@ from typing import Any
 from sqlalchemy import Select, Subquery, func, or_, select
 from sqlalchemy.orm import Session
 
-from mcu_guide.db.models import Appearance, Character, Title, TitleKind
+from mcu_guide.db.models import Appearance, Character, Title, TitleKind, WikiArticle
 from mcu_guide.services.summaries import CharacterSummary, TitleSummary
 
 
@@ -41,7 +44,8 @@ class ListPage[T]:
 class TitleRow:
     summary: TitleSummary
     phase: int | None
-    cover_url: str | None  # a poster on MCUAPI's image hosts
+    # A poster on MCUAPI's image hosts, else the lead image of the Wikipedia article.
+    cover_url: str | None
 
 
 @dataclass(frozen=True)
@@ -74,18 +78,24 @@ def list_titles(
 ) -> ListPage[TitleRow]:
     """Titles by release date, undated last, then kind and season, as `watch_order`'s
     release order has them."""
-    statement = select(Title)
+    # LEFT OUTER JOIN: a title without an article is still listed, with no lead image.
+    statement = select(Title, WikiArticle.lead_image_url).outerjoin(
+        WikiArticle, Title.wiki_article_id == WikiArticle.id
+    )
     if mcu_only:
         statement = statement.where(Title.is_mcu.is_(True))
     if kind is not None:
         statement = statement.where(Title.kind == kind)
-    titles = session.scalars(
+    rows = session.execute(
         statement.order_by(Title.release_date.nulls_last(), Title.kind, Title.season, Title.id)
         .offset(offset)
         .limit(limit)
     )
     return ListPage(
-        items=[TitleRow(TitleSummary.from_row(t), t.phase, t.cover_url) for t in titles],
+        items=[
+            TitleRow(TitleSummary.from_row(title), title.phase, title.cover_url or lead_image_url)
+            for title, lead_image_url in rows
+        ],
         total=_count(session, statement),
     )
 
@@ -184,6 +194,6 @@ def _title_counts(session: Session, played: Subquery, names: Sequence[str]) -> d
     return {row.actor: row.titles for row in rows}
 
 
-def _count(session: Session, statement: Select[Any]) -> int:
+def _count(session: Session, statement: Select[*tuple[Any, ...]]) -> int:
     """How many rows `statement` gives, before paging."""
     return session.scalar(select(func.count()).select_from(statement.subquery())) or 0

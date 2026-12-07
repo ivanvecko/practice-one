@@ -26,6 +26,10 @@ MIN_RATE_LIMIT_WAIT_S = 5.0
 # one: "Search is currently too busy".
 TRANSIENT_API_ERRORS = ("cirrussearch-too-busy-error", "maxlag", "ratelimited", "readonly")
 
+# The size, in pixels, of the lead image Wikipedia makes for us: sharp enough for the list
+# pages' 48x72 px covers on a high-density screen, and small to download.
+LEAD_IMAGE_SIZE_PX = 200
+
 
 class WikimediaError(Exception):
     """Wikidata or Wikipedia could not give us what we asked for, even after retrying."""
@@ -55,6 +59,9 @@ class ArticleText:
     # example "Avengers: Secret Wars" -> section "Avengers: Secret Wars (2027)" of
     # "Marvel Cinematic Universe: Phase Six". Such an article is about more than that name.
     redirect_section: str | None = None
+    # A small copy of the article's lead image (for a film or series, usually its poster) on
+    # Wikimedia's image server, or None if the article has none.
+    lead_image_url: str | None = None
 
 
 class WikimediaClient:
@@ -193,12 +200,17 @@ class WikimediaClient:
             {
                 "action": "query",
                 "titles": title,
-                "prop": "extracts|revisions|info|pageprops",
+                "prop": "extracts|revisions|info|pageprops|pageimages",
                 "explaintext": 1,  # plain text instead of HTML
                 "exsectionformat": "wiki",  # headings as "== Plot =="
                 "rvprop": "ids",
                 "inprop": "url",
                 "ppprop": "disambiguation",
+                "piprop": "thumbnail",
+                "pithumbsize": LEAD_IMAGE_SIZE_PX,
+                # Posters are non-free images (Wikipedia uses them under fair use), and the
+                # lead image leaves those out unless we ask for any license.
+                "pilicense": "any",
                 "redirects": 1,
             },
         )
@@ -215,6 +227,7 @@ class WikimediaClient:
             extract=page.get("extract", ""),
             is_disambiguation="disambiguation" in page.get("pageprops", {}),
             redirect_section=redirects[-1].get("tofragment") if redirects else None,
+            lead_image_url=page.get("thumbnail", {}).get("source"),
         )
 
     def episodes_html(self, revision_id: int) -> str | None:

@@ -79,6 +79,24 @@ def test_article_reports_a_redirect_into_a_section() -> None:
     assert (article.title, article.redirect_section) == ("Copper Falcon (2008 film)", "Sequels")
 
 
+def test_article_returns_its_lead_image_even_when_it_is_not_free() -> None:
+    # Film and series posters on Wikipedia are non-free (used under fair use), and
+    # Wikipedia leaves those out of the lead image unless asked for them.
+    fake = sample_wiki()
+    fake.articles["Copper Falcon (2008 film)"].lead_image = "Copper_Falcon_poster.jpg"
+    article = wiki_client_for(fake).article("Copper Falcon (2008 film)")
+    assert article is not None
+    assert article.lead_image_url == (
+        "https://upload.wikimedia.test/thumb/Copper_Falcon_poster.jpg/200px-Copper_Falcon_poster.jpg"
+    )
+
+
+def test_article_without_a_lead_image() -> None:
+    article = wiki_client_for(sample_wiki()).article("Copper Falcon (2008 film)")
+    assert article is not None
+    assert article.lead_image_url is None
+
+
 def test_article_returns_none_when_missing() -> None:
     assert wiki_client_for(sample_wiki()).article("Quiet Town season 2") is None
 

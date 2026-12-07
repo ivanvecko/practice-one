@@ -56,6 +56,10 @@ JORDAN_VANCE = 4
 # Wiki ids
 FALCON_ARTICLE = 1
 QUIET_TOWN_ARTICLE = 2
+
+# The articles' lead images
+FALCON_POSTER = "https://upload.wikimedia.test/thumb/Copper_Falcon_poster.jpg"
+QUIET_TOWN_POSTER = "https://upload.wikimedia.test/thumb/Quiet_Town_poster.jpg"
 INTRO_CHUNK = 1
 PLOT_CHUNK = 2
 PREMISE_CHUNK = 3
@@ -266,6 +270,7 @@ def _add_wiki(session: Session) -> None:
                 url=FALCON_ARTICLE_URL,
                 revision_id=1001,
                 fetched_at=fetched_at,
+                lead_image_url=FALCON_POSTER,
             ),
             WikiArticle(
                 id=QUIET_TOWN_ARTICLE,
@@ -274,6 +279,7 @@ def _add_wiki(session: Session) -> None:
                 url="https://wikipedia.test/wiki/Quiet_Town_(TV_series)",
                 revision_id=1005,
                 fetched_at=fetched_at,
+                lead_image_url=QUIET_TOWN_POSTER,
             ),
         ]
     )

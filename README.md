@@ -75,7 +75,8 @@ make db-setup migrate import wiki
 
 - `wiki` finds each title's English Wikipedia article, keeps the lead and the story
   sections (Plot, Premise, Synopsis, Episodes), cuts them into chunks, and embeds the
-  chunks with Ollama. Run it after every `import`. Text that didn't change keeps its
+  chunks with Ollama. It also keeps the address of each article's lead image (usually the
+  poster). Run it after every `import`. Text that didn't change keeps its
   embedding. It's slow on purpose: Wikimedia allows only 10 requests a minute for a
   User-Agent without contact details, so a run takes about 50 minutes. If you put contact
   details in `HTTP_USER_AGENT` in your `.env` (see `.env.example`), the limit is 200 a
@@ -226,8 +227,11 @@ Forward, a reload and a copied link all show the same list. The search waits for
 pause before it asks.
 
 Posters and portraits load straight from the sites MCUAPI links to (Cloudinary, Marvel's
-CDN and TMDB); nothing is downloaded into the repo. A grey box stands in when a row has no
-image or it doesn't load.
+CDN and TMDB); nothing is downloaded into the repo. MCUAPI has no poster for some titles,
+among them every Netflix show. For those, Movies & shows uses the lead image of the
+title's Wikipedia article, from Wikimedia's image server; a database from before this
+change gets them with `make migrate wiki`. A grey box stands in when a row has no image or
+it doesn't load.
 
 The chat lives above the pages: an answer keeps being written while you browse a list, and
 a dot on the Chat link shows that one is on its way.
@@ -304,8 +308,10 @@ CI runs the same checks on every push and pull request (`.github/workflows/backe
 
 ## Data and secrets
 
-Downloaded data (MCUAPI records and Wikipedia text) lives only in your local database and
-never goes into git. Wikipedia text is licensed CC BY-SA; the web page credits it next to the
+Downloaded data (MCUAPI records, Wikipedia text and image addresses) lives only in your
+local database and never goes into git. The posters are copyrighted; the pages link to
+them where MCUAPI and Wikipedia keep them and never copy them (Wikipedia itself uses most
+of them under fair use). Wikipedia text is licensed CC BY-SA; the web page credits it next to the
 sources. The overrides file holds only our own title-to-article-name pairs. Test
 fixtures are small and invented. `.env` and the eval results (`backend/evals/results/`) are
 git-ignored.
