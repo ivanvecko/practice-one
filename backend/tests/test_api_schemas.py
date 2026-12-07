@@ -2,6 +2,7 @@
 
 import json
 from dataclasses import fields, replace
+from typing import get_args
 
 import pytest
 from pydantic import BaseModel, ValidationError
@@ -35,14 +36,22 @@ STEP = ToolStep(
 )
 DONE = TurnDone("In 2008.", (TITLE_SOURCE,), False, 1, 1, 812, 2.345)
 
+# Each agent event and the wire model that describes it.
+WIRE_MODELS: list[tuple[type[BaseModel], type]] = [
+    (StepEvent, ToolStep),
+    (AnswerDeltaEvent, AnswerDelta),
+    (DoneEvent, TurnDone),
+]
+
+
+def test_every_agent_event_has_a_wire_model() -> None:
+    # An event added to agent/events.py fails here until schemas.py describes it (and
+    # WIRE_MODELS lists the pair), instead of breaking the stream when it is first sent.
+    assert {event_class for _, event_class in WIRE_MODELS} == set(get_args(AgentEvent))
+
 
 def test_wire_events_have_the_agent_events_fields() -> None:
-    pairs: list[tuple[type[BaseModel], type]] = [
-        (StepEvent, ToolStep),
-        (AnswerDeltaEvent, AnswerDelta),
-        (DoneEvent, TurnDone),
-    ]
-    for model, event_class in pairs:
+    for model, event_class in WIRE_MODELS:
         assert set(model.model_fields) == {"type"} | {f.name for f in fields(event_class)}
     assert set(ChatSource.model_fields) == {f.name for f in fields(Source)}
 

@@ -829,3 +829,7 @@ Written during execution (2026-12-04). Built inline (superpowers:executing-plans
     - Ctrl-C waits for a running answer (`timeout_graceful_shutdown` would shorten it);
     - for stage 7: leaving `/` unmounts the chat and drops the conversation.
 - **No eval:** `git diff --stat fa273b4 -- backend/src/mcu_guide/agent` is empty.
+- **PR #6 review:** no Critical or Important findings. The owner chose three Minor ones to fix, each test-first:
+  - **An event type the page didn't know emptied the page:** the reducer returned `undefined` for it. Now `ChatEvent` is built from every generated `*Event` model, an unknown event leaves the turn unchanged, and a `never` parameter makes the reducer stop compiling while a generated event type has no case. A backend test checks that every agent event has a wire model.
+  - **The health banner stayed after the problem was fixed:** the page now also checks again after a finished answer while the banner shows a problem.
+  - **With Postgres down, `make serve` (and every other command) stopped with a traceback,** while the page said "Start it with `make serve`". The commands' schema check now prints the health check's own message, "Is Postgres running? Start it with `brew services start postgresql@18`."

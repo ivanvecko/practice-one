@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import type { DoneEvent } from "../api/types";
+import type { ChatEvent, DoneEvent } from "../api/types";
 import {
   type ChatAction,
   CONNECTION_LOST,
@@ -45,6 +45,13 @@ test("a stream that ends without done fails the turn, and only done turns are hi
   );
   expect(state.turns[0]).toMatchObject({ status: "failed", error: CONNECTION_LOST, answer: "Half" });
   expect(historyOf(state.turns)).toEqual([]);
+});
+
+test("an event the page doesn't know leaves the turn as it was", () => {
+  const asked = apply({ type: "asked", question: "When?" });
+  // As if a newer backend sent an event type this page has no case for.
+  const unknown = { type: "checking" } as unknown as ChatEvent;
+  expect(chatReducer(asked, { type: "received", event: unknown })).toEqual(asked);
 });
 
 test("nothing changes a turn after it stopped", () => {

@@ -18,7 +18,12 @@ export type HealthCheck = Schemas["HealthCheck"];
 export type ValidationErrors = Schemas["HTTPValidationError"];
 
 /**
- * One event of the chat stream. `type` tells them apart, like a Swift enum with associated
- * values: after `if (event.type === "step")`, TypeScript knows `event` is a `StepEvent`.
+ * One event of the chat stream: every generated model whose name ends in "Event" (today
+ * StepEvent, AnswerDeltaEvent, DoneEvent and ErrorEvent). `type` tells them apart, like a
+ * Swift enum with associated values: after `if (event.type === "step")`, TypeScript knows
+ * `event` is a `StepEvent`.
+ *
+ * Built from the generated schema rather than listed by hand, so an event the backend adds
+ * joins it after `make types`, and the chat's reducer stops compiling until it handles it.
  */
-export type ChatEvent = StepEvent | AnswerDeltaEvent | DoneEvent | ErrorEvent;
+export type ChatEvent = Schemas[keyof Schemas & `${string}Event`];

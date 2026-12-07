@@ -181,7 +181,8 @@ being written, `make serve` first lets it finish; press Ctrl-C again to stop at 
   after its current step. New chat stops any answer and starts over.
 - When something the chat needs isn't working (Postgres, Ollama, a model, or the backend
   itself), a banner says what, and how to fix it. "Check again" checks again; the page also
-  checks after a failed answer. The banner never blocks sending.
+  checks after a failed answer, and after a finished one while the banner shows a problem.
+  The banner never blocks sending.
 - When an answer fails part-way (Ollama or the backend stops), the page keeps the text so
   far and says under it what went wrong.
 - Nothing is saved. The conversation lives in the page, and a reload starts over. As in the

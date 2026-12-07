@@ -29,6 +29,7 @@ import ollama
 import uvicorn
 from fastapi import FastAPI
 from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from mcu_guide.agent.events import AgentEvent
@@ -39,7 +40,7 @@ from mcu_guide.agent.tools import Toolbox
 from mcu_guide.api.app import create_app
 from mcu_guide.api.health import OLLAMA_TIMEOUT_S, health_report
 from mcu_guide.config import Settings, get_settings
-from mcu_guide.db.base import make_engine, make_session_factory
+from mcu_guide.db.base import connection_problem, make_engine, make_session_factory
 from mcu_guide.db.schema_version import schema_problem
 from mcu_guide.embeddings import Embedder, EmbeddingError, OllamaEmbedder
 from mcu_guide.evaluation.names import load_name_index
@@ -190,8 +191,13 @@ def embed_command(settings: Settings) -> int:
 
 
 def schema_is_current(engine: Engine) -> bool:
-    """False (after saying what to do) if the database needs `make migrate` first."""
-    problem = schema_problem(engine)
+    """False (after saying what to do) if the database can't be reached, or needs
+    `make migrate` first. This is each command's first use of the database, so a stopped
+    Postgres is reported here, with how to start it, instead of as a traceback."""
+    try:
+        problem = schema_problem(engine)
+    except OperationalError as error:
+        problem = connection_problem(error)
     if problem is not None:
         print(problem, file=sys.stderr)
     return problem is None

@@ -108,5 +108,19 @@ function receive(turn: Turn, event: ChatEvent): Turn {
       return { ...turn, answer: event.answer, sources: event.sources, done: event, status: "done" };
     case "error":
       return { ...turn, status: "failed", error: event.message };
+    default:
+      return unknownEvent(event, turn);
   }
+}
+
+/**
+ * An event type this page has no case for: the turn stays as it was, instead of the page
+ * breaking. The `never` parameter is the compile-time half: once every known event type
+ * has a case above, only `never` is left here, so TypeScript refuses to compile while a
+ * type from the generated schema is missing one (like a Swift `switch` that must be
+ * exhaustive). The runtime half covers types that are newer than this page's copy of the
+ * schema.
+ */
+function unknownEvent(_event: never, turn: Turn): Turn {
+  return turn;
 }

@@ -28,9 +28,13 @@ export function ChatPage() {
     const question = text.trim();
     if (question === "" || chat.pending) return;
     setDraft("");
+    // Whether the banner shows a problem now, as the question goes out.
+    const bannerShown = healthProblems(health.result).length > 0;
     void chat.ask(question).then((ending) => {
       // A failed answer may mean something stopped working: the banner then says what.
-      if (ending === "failed") health.recheck();
+      // A finished one while the banner shows a problem means it may be fixed now (for
+      // example, Ollama was started): checking again clears the banner if so.
+      if (ending === "failed" || (ending === "done" && bannerShown)) health.recheck();
     });
   }
 

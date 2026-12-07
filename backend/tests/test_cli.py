@@ -249,6 +249,19 @@ def test_cli_refuses_to_run_on_an_outdated_schema(
     assert wikimedia.requests == [] and mcuapi.requests == []
 
 
+@pytest.mark.parametrize("command", ["import", "wiki", "embed", "chat", "serve"])
+def test_cli_says_how_to_start_postgres_when_it_is_down(
+    command: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Nothing listens on port 1, so the connection is refused, as with Postgres stopped.
+    # (When `make serve` can't start, the page says "Start it with `make serve`": the
+    # terminal must then say what is really wrong, not show a traceback.)
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://localhost:1/nothing")
+    monkeypatch.setattr(cli, "run_server", lambda *args: pytest.fail("the server started"))
+    assert main([command]) == 1
+    assert "Start it with `brew services start postgresql@18`." in capsys.readouterr().err
+
+
 def test_cli_chat_answers_with_tools_against_the_test_database(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

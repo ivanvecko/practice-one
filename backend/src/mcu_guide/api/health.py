@@ -17,6 +17,7 @@ from sqlalchemy.exc import OperationalError
 
 from mcu_guide.api.schemas import HealthCheck, HealthReport
 from mcu_guide.config import Settings
+from mcu_guide.db.base import connection_problem
 from mcu_guide.db.models import Title
 from mcu_guide.db.schema_version import schema_problem
 
@@ -36,14 +37,7 @@ def check_database(engine: Engine) -> HealthCheck:
         with engine.connect() as connection:
             count = connection.scalar(select(func.count()).select_from(Title)) or 0
     except OperationalError as error:
-        # psycopg's message runs over several lines; the first says what failed.
-        reason = str(error.orig or error).splitlines()[0]
-        return HealthCheck(
-            name=name,
-            ok=False,
-            message=f"Can't connect ({reason}). Is Postgres running? "
-            "Start it with `brew services start postgresql@18`.",
-        )
+        return HealthCheck(name=name, ok=False, message=connection_problem(error))
     if count == 0:
         return HealthCheck(
             name=name, ok=False, message="The database has no titles yet. Run `make import wiki`."

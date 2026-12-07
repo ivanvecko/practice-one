@@ -209,6 +209,25 @@ test("shows the health problems with a Check again button", async () => {
   await waitFor(() => expect(screen.queryByText(/Ollama: Not reachable/)).toBeNull());
 });
 
+test("a finished answer checks again while the banner shows a problem", async () => {
+  backend = installFakeBackend({ health: report({ ollama: false }) });
+  renderApp();
+  await screen.findByText(/Ollama: Not reachable/);
+  backend.health = report({ ollama: true }); // Ollama was started; nobody pressed Check again
+  ask("When?");
+  backend.send(done());
+  await waitFor(() => expect(screen.queryByText(/Ollama: Not reachable/)).toBeNull());
+});
+
+test("a finished answer doesn't check again when nothing was wrong", async () => {
+  renderApp();
+  await screen.findByText("qwen3:8b"); // the check on load has answered
+  ask("When?");
+  backend.send(done());
+  await screen.findByText("In 2008.");
+  expect(backend.healthCalls).toBe(1);
+});
+
 test("says the backend is down when it can't be reached", async () => {
   backend = installFakeBackend({ health: "down", chat: "down" });
   renderApp();
