@@ -56,6 +56,10 @@ JORDAN_VANCE = 4
 # Wiki ids
 FALCON_ARTICLE = 1
 QUIET_TOWN_ARTICLE = 2
+
+# The articles' lead images
+FALCON_POSTER = "https://upload.wikimedia.test/thumb/Copper_Falcon_poster.jpg"
+QUIET_TOWN_POSTER = "https://upload.wikimedia.test/thumb/Quiet_Town_poster.jpg"
 INTRO_CHUNK = 1
 PLOT_CHUNK = 2
 PREMISE_CHUNK = 3
@@ -106,6 +110,7 @@ def _add_titles(session: Session) -> None:
                 box_office_usd=585000000,
                 duration_minutes=126,
                 overview="Mira Vale builds a flying suit.",
+                cover_url="https://images.test/copper-falcon.jpg",
                 **mcu,
             ),
             Title(
@@ -164,6 +169,7 @@ def _add_characters_and_people(session: Session) -> None:
                 continuity="MCU",
                 is_mcu=True,
                 played_by_raw="Rowan Pike, Ellis Thorne",
+                image_url="https://images.test/mira-vale.jpg",
             ),
             Character(
                 id=MIRA_OLD,
@@ -264,6 +270,7 @@ def _add_wiki(session: Session) -> None:
                 url=FALCON_ARTICLE_URL,
                 revision_id=1001,
                 fetched_at=fetched_at,
+                lead_image_url=FALCON_POSTER,
             ),
             WikiArticle(
                 id=QUIET_TOWN_ARTICLE,
@@ -272,6 +279,7 @@ def _add_wiki(session: Session) -> None:
                 url="https://wikipedia.test/wiki/Quiet_Town_(TV_series)",
                 revision_id=1005,
                 fetched_at=fetched_at,
+                lead_image_url=QUIET_TOWN_POSTER,
             ),
         ]
     )
