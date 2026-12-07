@@ -1,6 +1,7 @@
 """The shared model base class, and helpers to connect to the database."""
 
 from sqlalchemy import Engine, MetaData, create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 # Fixed names for indexes and constraints (for example "uq_titles_kind_source_id"), so every
@@ -32,3 +33,14 @@ def make_session_factory(engine: Engine) -> sessionmaker[Session]:
     the block, or rolls everything back if the block raises.
     """
     return sessionmaker(engine)
+
+
+def connection_problem(error: OperationalError) -> str:
+    """What to say when the database can't be reached: what failed, and how to start
+    Postgres. The health check and every command's schema check say the same."""
+    # psycopg's message runs over several lines; the first says what failed.
+    reason = str(error.orig or error).splitlines()[0]
+    return (
+        f"Can't connect ({reason}). Is Postgres running? "
+        "Start it with `brew services start postgresql@18`."
+    )

@@ -5,6 +5,7 @@ description = "MCU Guide backend: MCUAPI import, API and agent (practice project
 requires-python = ">=3.14"
 dependencies = [
     "alembic>=1.20.1",
+    "fastapi==0.165.0",
     "httpx>=0.29.0",
     "ollama==0.6.3",
     "pgvector>=0.5.1",
@@ -13,6 +14,7 @@ dependencies = [
     "pydantic-settings>=2.16.3",
     "pyyaml>=6.0.4",
     "sqlalchemy>=2.0",
+    "uvicorn==0.54.0",
 ]
 
 [project.scripts]
@@ -41,3 +43,7 @@ strict = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Starlette's TestClient now prefers the new `httpx2` package and warns when it runs on
+# `httpx`. It works on the `httpx` the backend already uses, so that one warning is
+# silenced rather than adding a second HTTP library just for tests.
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]

@@ -1,17 +1,21 @@
 # practice-one: MCU Guide
 
 A practice project: a chat agent that answers questions about Marvel films and TV shows from
-our own database, running on local models through Ollama, plus a few list pages.
+our own database, running on local models through Ollama, in the terminal and in the browser,
+plus a few list pages.
 
 - Design: [docs/superpowers/specs/2026-12-01-mcu-guide-design.md](docs/superpowers/specs/2026-12-01-mcu-guide-design.md)
 - Plans: [stage 1, MCUAPI import](docs/superpowers/plans/2026-12-01-mcu-guide-plan-1-data-import.md),
   [stage 2, Wikipedia](docs/superpowers/plans/2026-12-01-mcu-guide-plan-2-wikipedia.md),
-  [stage 3, agent core](docs/superpowers/plans/2026-12-02-mcu-guide-plan-3-agent-core.md)
+  [stage 3, agent core](docs/superpowers/plans/2026-12-02-mcu-guide-plan-3-agent-core.md),
+  [stage 4, eval](docs/superpowers/plans/2026-12-02-mcu-guide-plan-4-eval.md),
+  [stage 5, improvement](docs/superpowers/plans/2026-12-03-mcu-guide-plan-5-improvement.md),
+  [stage 6, chat in the browser](docs/superpowers/plans/2026-12-04-mcu-guide-plan-6-browser-chat.md)
 
 So far the backend can copy all [MCUAPI](https://github.com/AugustoMarcelo/mcuapi) data into
 Postgres, match every title to its English Wikipedia article, and store the articles' story
-text as embedded chunks for plot search. On top of that, a chat agent answers questions in
-the terminal with six tools over that data. The web app comes in later stages.
+text as embedded chunks for plot search. On top of that, a chat agent answers questions with
+six tools over that data, in the terminal and on a web page. The list pages come in stage 7.
 
 ## Prerequisites (macOS)
 
@@ -35,6 +39,14 @@ the terminal with six tools over that data. The web app comes in later stages.
   brew services start ollama
   ollama pull nomic-embed-text:v1.5
   ```
+
+- Node 26 or newer and [pnpm](https://pnpm.io), for the web app:
+
+  ```bash
+  brew install node pnpm
+  ```
+
+  pnpm then uses the exact version that `frontend/package.json` names.
 
 No container runtime is needed. (Docker Desktop must not be used for this project. Ollama
 runs natively anyway, because containers on macOS can't use the GPU.)
@@ -138,6 +150,50 @@ Settings in `.env` (see `.env.example`):
 Everything runs on this Mac. During a chat nothing goes over the network except to the
 local Ollama.
 
+## Chat in the browser
+
+The same agent answers on a web page. It needs Ollama and the chat model, like the terminal
+chat. Start the backend and the web app, each in its own terminal:
+
+```bash
+make serve
+```
+
+```bash
+make web
+```
+
+Then open <http://localhost:5173>. `make serve` runs the API on `http://127.0.0.1:8000`;
+`make web` installs the frontend's packages the first time and runs Vite's dev server, which
+forwards the page's `/api` requests to the API. Ctrl-C stops each one. While an answer is
+being written, `make serve` first lets it finish; press Ctrl-C again to stop at once.
+
+- While the agent works, the page says "Thinking…", then "Looking things up…" once it calls
+  tools. The answer appears as the model writes it.
+- "Steps (n)" opens the list of tool calls: the tool, its arguments, a one-line summary of
+  the result, and how long it took. `✓` is a call that worked. `↻` is a call that didn't:
+  the agent read why and carried on.
+- Under a finished answer: its sources (a Wikipedia passage links to its article, with the
+  credit "Plot text from Wikipedia, CC BY-SA 4.0") and a stats line like the terminal's,
+  for example "2 tool rounds · 16.4 s · prompt 1,568 tokens".
+- Enter sends, Shift+Enter adds a line. While an answer is on its way, the Send button reads
+  Stop: like Ctrl-C in the terminal, it stops the answer, and the backend stops the turn
+  after its current step. New chat stops any answer and starts over.
+- When something the chat needs isn't working (Postgres, Ollama, a model, or the backend
+  itself), a banner says what, and how to fix it. "Check again" checks again; the page also
+  checks after a failed answer, and after a finished one while the banner shows a problem.
+  The banner never blocks sending.
+- When an answer fails part-way (Ollama or the backend stops), the page keeps the text so
+  far and says under it what went wrong.
+- Nothing is saved. The conversation lives in the page, and a reload starts over. As in the
+  terminal, the model sees the last 6 finished questions and answers; a failed or stopped
+  answer isn't sent back.
+- Answers show `**bold**` in bold. Any other Markdown shows its raw characters.
+
+The page's TypeScript types for the API (`frontend/src/api/`) are generated from the
+backend's schema. After changing the API's models (`backend/src/mcu_guide/api/schemas.py`),
+run `make types` and commit the two changed files. CI fails when they are out of date.
+
 ## Run the eval
 
 The eval asks a fixed set of questions (`backend/evals/questions.yaml`) through the same
@@ -192,17 +248,22 @@ tool results quote Wikipedia text. The scores and notes of each eval round go in
 ## Tests and checks
 
 ```bash
-make test    # pytest, against the mcu_guide_test database (no network, no Ollama)
-make check   # ruff lint + format check, mypy (strict)
-make fmt     # fix formatting
+make test    # backend: pytest against mcu_guide_test (no network, no Ollama); frontend: Vitest
+make check   # backend: ruff lint + format check, mypy (strict); frontend: ESLint, TypeScript
+make fmt     # fix the backend's formatting
 ```
 
-CI runs the same checks on every push and pull request (`.github/workflows/backend.yml`).
+`make test` and `make check` cover both halves. `make test-backend`, `make test-frontend`,
+`make check-backend` and `make check-frontend` run one. The frontend's tests replace the
+backend with a fake, so they need nothing running.
+
+CI runs the same checks on every push and pull request (`.github/workflows/backend.yml` and
+`.github/workflows/frontend.yml`).
 
 ## Data and secrets
 
 Downloaded data (MCUAPI records and Wikipedia text) lives only in your local database and
-never goes into git. Wikipedia text is licensed CC BY-SA; the web app will credit it next to
-the sources. The overrides file holds only our own title-to-article-name pairs. Test
+never goes into git. Wikipedia text is licensed CC BY-SA; the web page credits it next to the
+sources. The overrides file holds only our own title-to-article-name pairs. Test
 fixtures are small and invented. `.env` and the eval results (`backend/evals/results/`) are
 git-ignored.
