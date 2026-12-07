@@ -18,6 +18,7 @@ from mcu_guide.services.titles import WatchOrder, watch_order
 from tests.fakes.catalog import (
     FALCON_1998,
     FALCON_2008,
+    FALCON_POSTER,
     FALCON_RETURNS,
     MAYOR,
     MIRA_MCU,
@@ -73,17 +74,18 @@ def test_titles_come_in_release_order_with_undated_last(catalog_session: Session
     assert (first.phase, first.cover_url) == (1, "https://images.test/copper-falcon.jpg")
 
 
-def test_a_title_without_a_cover_shows_its_wikipedia_articles_lead_image(
+def test_a_title_has_its_mcuapi_cover_and_its_wikipedia_articles_lead_image(
     catalog_session: Session,
 ) -> None:
     page = titles(catalog_session)
-    covers = {row.summary.id: row.cover_url for row in page.items}
-    assert covers == {
-        FALCON_2008: "https://images.test/copper-falcon.jpg",  # MCUAPI's cover comes first
-        FALCON_RETURNS: None,  # no cover and no article
-        QUIET_TOWN_S1: QUIET_TOWN_POSTER,  # the seasons share the series article
-        QUIET_TOWN_S2: QUIET_TOWN_POSTER,
-        NIGHT_MARKET: None,  # no cover and no article
+    images = {row.summary.id: (row.cover_url, row.lead_image_url) for row in page.items}
+    assert images == {
+        # Both: the page shows the cover, and the lead image if the cover doesn't load.
+        FALCON_2008: ("https://images.test/copper-falcon.jpg", FALCON_POSTER),
+        FALCON_RETURNS: (None, None),  # no cover and no article
+        QUIET_TOWN_S1: (None, QUIET_TOWN_POSTER),  # the seasons share the series article
+        QUIET_TOWN_S2: (None, QUIET_TOWN_POSTER),
+        NIGHT_MARKET: (None, None),  # no cover and no article
     }
 
 

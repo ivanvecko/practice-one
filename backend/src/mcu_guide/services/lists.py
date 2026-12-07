@@ -16,8 +16,8 @@ the few fields only a page shows, such as a poster.
   their own, with the same name (two Yelena Belovas, four Stephen Stranges). A row says
   which universe a variant comes from, so the two don't look like one listed twice.
 - **Covers.** MCUAPI has no cover for some titles (on the real data 36, among them every
-  Netflix show). For those a row has the lead image of the title's Wikipedia article,
-  usually the same poster.
+  Netflix show). A row also has the lead image of the title's Wikipedia article, usually
+  the same poster: the page shows it when there's no cover, or the cover doesn't load.
 """
 
 from collections import defaultdict
@@ -44,8 +44,10 @@ class ListPage[T]:
 class TitleRow:
     summary: TitleSummary
     phase: int | None
-    # A poster on MCUAPI's image hosts, else the lead image of the Wikipedia article.
-    cover_url: str | None
+    cover_url: str | None  # a poster on MCUAPI's image hosts
+    # The lead image of the title's Wikipedia article (usually its poster) on Wikimedia's
+    # image server: the page's second choice, when there's no cover or it doesn't load.
+    lead_image_url: str | None
 
 
 @dataclass(frozen=True)
@@ -93,7 +95,7 @@ def list_titles(
     )
     return ListPage(
         items=[
-            TitleRow(TitleSummary.from_row(title), title.phase, title.cover_url or lead_image_url)
+            TitleRow(TitleSummary.from_row(title), title.phase, title.cover_url, lead_image_url)
             for title, lead_image_url in rows
         ],
         total=_count(session, statement),

@@ -12,6 +12,10 @@ export function makeQueryClient(): QueryClient {
         // The backend runs on this computer: when it doesn't answer, asking again in a
         // second won't help. The page says what's wrong and offers "Try again" instead.
         retry: false,
+        // Ask even when the browser says it's offline. By default TanStack Query holds every
+        // request back until the network returns, but this backend runs on the same computer:
+        // without Wi-Fi the lists would stay on "Loading…" while the backend works fine.
+        networkMode: "always",
         // The lists change only when `make import` runs, so an answer stays fresh for
         // 5 minutes; within that, going back to a page asks the backend nothing.
         staleTime: 5 * 60_000,

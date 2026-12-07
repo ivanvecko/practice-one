@@ -91,7 +91,8 @@ function TitleRow({ title }: { title: TitleItem }) {
   ];
   return (
     <>
-      <Thumbnail src={title.cover_url} />
+      {/* MCUAPI's poster, or else the Wikipedia article's lead image (usually the same poster). */}
+      <Thumbnail src={title.cover_url} fallback={title.lead_image_url} />
       <div className="row-text">
         <span className="row-name">
           {title.name}

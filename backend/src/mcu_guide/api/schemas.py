@@ -141,7 +141,10 @@ class TitleItem(BaseModel):
     phase: int | None
     continuity: str
     is_mcu: bool
-    cover_url: str | None  # a poster on its image host, for the browser to load
+    cover_url: str | None  # MCUAPI's poster on its image host, for the browser to load
+    # The lead image of the title's Wikipedia article, usually its poster: what the page
+    # shows when there's no cover, or the cover doesn't load.
+    lead_image_url: str | None
 
 
 class TitlePage(Page[TitleItem]):

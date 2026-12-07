@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useState } from "react";
+import { useLocation } from "react-router";
 
 /** How long typing must pause before the search goes out. */
 export const SEARCH_DELAY_MS = 300;
@@ -18,14 +19,21 @@ export function SearchBox({ label, value, onSearch }: SearchBoxProps) {
   // What's typed is the box's own state; the address only changes once typing pauses.
   const [text, setText] = useState(value);
 
-  // When the address's search changes from outside (Back, or the header link clearing it),
-  // the box shows it. React's pattern for this is to compare with the last value seen,
-  // during render, rather than in an effect. The box's own search coming back (`mira` for
-  // `mira `) leaves the text alone, so a trailing space isn't eaten while typing.
-  const [seenValue, setSeenValue] = useState(value);
-  if (value !== seenValue) {
-    setSeenValue(value);
-    if (value !== text.trim()) setText(value);
+  // The box follows the address when it changes from outside. React's pattern for this is to
+  // compare with what was last seen, during render, rather than in an effect:
+  // - The search changed (Back, or the header link clearing it): the box shows it. The box's
+  //   own search coming back (`mira` for `mira `) leaves the text alone, so a trailing space
+  //   isn't eaten while typing.
+  // - The same address was visited again (the header link, clicked while already on
+  //   `/characters`): the box starts fresh, dropping a search that hasn't gone out yet. A link
+  //   to the address you're on still makes a new visit, with a new `key`.
+  // Any other change, such as ticking "MCU only" while typing, keeps what's typed.
+  const { key, search: queryString } = useLocation();
+  const [seen, setSeen] = useState({ value, key, queryString });
+  if (key !== seen.key || value !== seen.value) {
+    setSeen({ value, key, queryString });
+    const visitedAgain = queryString === seen.queryString;
+    if (visitedAgain || (value !== seen.value && value !== text.trim())) setText(value);
   }
 
   // `useEffectEvent` reads the latest `onSearch` without making it a reason to restart the

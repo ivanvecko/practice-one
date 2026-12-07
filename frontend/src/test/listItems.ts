@@ -13,6 +13,7 @@ export function titleItem(overrides: Partial<TitleItem> = {}): TitleItem {
     continuity: "MCU",
     is_mcu: true,
     cover_url: "https://images.test/copper-falcon.jpg",
+    lead_image_url: null,
     ...overrides,
   };
 }

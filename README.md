@@ -228,10 +228,14 @@ pause before it asks.
 
 Posters and portraits load straight from the sites MCUAPI links to (Cloudinary, Marvel's
 CDN and TMDB); nothing is downloaded into the repo. MCUAPI has no poster for some titles,
-among them every Netflix show. For those, Movies & shows uses the lead image of the
-title's Wikipedia article, from Wikimedia's image server; a database from before this
-change gets them with `make migrate wiki`. A grey box stands in when a row has no image or
-it doesn't load.
+among them every Netflix show. For those, and when MCUAPI's poster doesn't load, Movies &
+shows uses the lead image of the title's Wikipedia article, from Wikimedia's image server.
+A grey box stands in when a row has no image or none loads.
+
+A database from before the lead images gets them with `make migrate wiki`. That's a full
+wiki run: besides the images, it brings each article's text up to date and embeds the
+chunks that changed. The agent then answers from newer Wikipedia text than the last eval
+saw, so its score may move a little; `make eval` measures it again.
 
 The chat lives above the pages: an answer keeps being written while you browse a list, and
 a dot on the Chat link shows that one is on its way.

@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, type Mock, test, vi } from "vitest";
 import { BACKEND_DOWN } from "../api/chat";
@@ -18,6 +19,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  // TanStack Query keeps the browser's online state in one global, shared by every test.
+  onlineManager.setOnline(true);
 });
 
 function lastRequest(): URL {
@@ -146,6 +149,26 @@ test("a missing or broken poster shows the placeholder", async () => {
   expect(broken!.querySelector(".thumb.placeholder")).toBeTruthy();
 });
 
+test("a poster that's missing or doesn't load gives way to the Wikipedia image", async () => {
+  const wikipedia = "https://upload.wikimedia.test/thumb/Copper_Falcon_poster.jpg";
+  backend.answerList = () =>
+    listPage([
+      titleItem({ ref: "title:movie:1", cover_url: null, lead_image_url: wikipedia }),
+      titleItem({ ref: "title:movie:2", lead_image_url: wikipedia }),
+    ]);
+  renderApp("/titles");
+  const [noCover, broken] = await findRows();
+  expect(noCover!.querySelector("img")?.getAttribute("src")).toBe(wikipedia);
+
+  const cover = broken!.querySelector("img")!;
+  expect(cover.getAttribute("src")).toBe("https://images.test/copper-falcon.jpg");
+  fireEvent.error(cover);
+  expect(broken!.querySelector("img")?.getAttribute("src")).toBe(wikipedia);
+  fireEvent.error(broken!.querySelector("img")!); // the Wikipedia image doesn't load either
+  expect(broken!.querySelector("img")).toBeNull();
+  expect(broken!.querySelector(".thumb.placeholder")).toBeTruthy();
+});
+
 test("Next and Previous move through the pages", async () => {
   backend.answerList = eightySixTitles;
   renderApp("/titles");
@@ -206,4 +229,13 @@ test("shows the database's message when Postgres is down", async () => {
   backend.answerList = () => ({ status: 503, body: { detail } });
   renderApp("/titles");
   expect(await screen.findByText(detail)).toBeTruthy();
+});
+
+test("the list still asks the backend while the browser says it's offline", async () => {
+  // The backend runs on this computer, so a lost Wi-Fi connection doesn't matter to it.
+  backend.answerList = () => listPage([titleItem()]);
+  renderApp("/");
+  window.dispatchEvent(new Event("offline"));
+  fireEvent.click(screen.getByRole("link", { name: "Movies & shows" }));
+  expect(await findRows()).toHaveLength(1);
 });

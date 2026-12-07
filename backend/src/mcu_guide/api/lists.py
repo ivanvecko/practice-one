@@ -132,6 +132,7 @@ def title_item(row: TitleRow, today: date) -> TitleItem:
         continuity=title.continuity,
         is_mcu=title.is_mcu,
         cover_url=row.cover_url,
+        lead_image_url=row.lead_image_url,
     )
 
 

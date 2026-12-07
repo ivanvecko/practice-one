@@ -348,6 +348,8 @@ export interface components {
             is_mcu: boolean;
             /** Cover Url */
             cover_url: string | null;
+            /** Lead Image Url */
+            lead_image_url: string | null;
         };
         /**
          * TitleKind

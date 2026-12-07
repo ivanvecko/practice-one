@@ -964,6 +964,17 @@
               }
             ],
             "title": "Cover Url"
+          },
+          "lead_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Image Url"
           }
         },
         "type": "object",
@@ -977,7 +988,8 @@
           "phase",
           "continuity",
           "is_mcu",
-          "cover_url"
+          "cover_url",
+          "lead_image_url"
         ],
         "title": "TitleItem",
         "description": "A movie, or one season of a show."

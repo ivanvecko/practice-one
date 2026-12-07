@@ -114,6 +114,27 @@ test("leaving the page drops a search that wasn't sent yet", async () => {
   expect(searches()).toHaveLength(0);
 });
 
+test("the header link drops a search that wasn't sent yet, also before any search", async () => {
+  renderApp("/characters");
+  const box = await searchBox();
+  fireEvent.change(box, { target: { value: "mira" } });
+  // The address is already /characters, so only the link's new visit can say "start fresh".
+  fireEvent.click(screen.getByRole("link", { name: "Characters" }));
+  await waitFor(() => expect(box.value).toBe(""));
+  await new Promise((resolve) => window.setTimeout(resolve, 400));
+  expect(currentUrl()).toBe("/characters");
+  expect(searches()).toHaveLength(0);
+});
+
+test("ticking MCU only while typing keeps the text, and its search still goes out", async () => {
+  renderApp("/characters");
+  const box = await searchBox();
+  fireEvent.change(box, { target: { value: "mira" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "MCU only" }));
+  await waitFor(() => expect(currentUrl()).toBe("/characters?mcu=all&q=mira"));
+  expect(box.value).toBe("mira");
+});
+
 test("a variant from another universe says so, so two rows with one name differ", async () => {
   backend.answerList = () =>
     listPage([
@@ -134,12 +155,12 @@ test("while a new search loads, an earlier empty answer doesn't speak for it", a
 
   let answer: (page: ListAnswer) => void = () => {};
   backend.answerList = () => new Promise((resolve) => (answer = resolve));
-  fireEvent.change(await searchBox(), { target: { value: "stark" } });
-  await waitFor(() => expect(lastRequest().searchParams.get("q")).toBe("stark"));
+  fireEvent.change(await searchBox(), { target: { value: "mayor" } });
+  await waitFor(() => expect(lastRequest().searchParams.get("q")).toBe("mayor"));
   expect(screen.getByText("Loading…")).toBeTruthy();
   expect(screen.queryByText(/No characters match/)).toBeNull();
 
-  answer(listPage([characterItem({ ref: "character:7", name: "Tony Stark", alias: "Iron Man" })]));
-  expect(await screen.findByText("Tony Stark")).toBeTruthy();
+  answer(listPage([characterItem({ ref: "character:3", name: "Town Mayor", alias: null })]));
+  expect(await screen.findByText("Town Mayor")).toBeTruthy();
   expect(screen.queryByText("Loading…")).toBeNull();
 });

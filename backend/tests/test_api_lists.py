@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from mcu_guide.api.app import AppDependencies, create_app
 from mcu_guide.db.base import make_engine, make_session_factory
-from tests.fakes.catalog import seed_catalog
+from tests.fakes.catalog import FALCON_POSTER, seed_catalog
 from tests.fakes.http_api import not_called
 
 
@@ -31,6 +31,7 @@ def test_titles_lists_mcu_titles_by_default(session_factory: sessionmaker[Sessio
         "continuity": "MCU",
         "is_mcu": True,
         "cover_url": "https://images.test/copper-falcon.jpg",
+        "lead_image_url": FALCON_POSTER,
     }
     last = body["items"][-1]
     assert (last["name"], last["release_date"], last["upcoming"]) == ("Night Market", None, True)
