@@ -6,6 +6,6 @@ from mcu_guide.db.schema_version import database_revision, latest_revision, sche
 
 
 def test_test_database_is_at_the_latest_migration(engine: Engine) -> None:
-    assert latest_revision() == "0003"
-    assert database_revision(engine) == "0003"
+    assert latest_revision() == "0004"
+    assert database_revision(engine) == "0004"
     assert schema_problem(engine) is None

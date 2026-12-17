@@ -48,10 +48,109 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/titles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Titles
+         * @description Movies and show seasons by release date, with undated titles last.
+         */
+        get: operations["titles_api_titles_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/characters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Characters
+         * @description Characters by name, searched by name or alias.
+         */
+        get: operations["characters_api_characters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/actors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Actors
+         * @description Everyone who played a character, by name, with their characters and how many
+         *     titles those appear in.
+         */
+        get: operations["actors_api_actors_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActorItem */
+        ActorItem: {
+            /** Name */
+            name: string;
+            /** Characters */
+            characters: components["schemas"]["ActorRole"][];
+            /** Title Count */
+            title_count: number;
+        };
+        /** ActorPage */
+        ActorPage: {
+            /** Items */
+            items: components["schemas"]["ActorItem"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
+        };
+        /**
+         * ActorRole
+         * @description A character an actor played.
+         */
+        ActorRole: {
+            /** Ref */
+            ref: string;
+            /** Name */
+            name: string;
+            /** Continuity */
+            continuity: string;
+            /** Is Mcu */
+            is_mcu: boolean;
+            /** Recast */
+            recast: boolean;
+            /** Variant */
+            variant: string | null;
+        };
         /**
          * AnswerDeltaEvent
          * @description An `AnswerDelta`: the next piece of the answer's text.
@@ -64,6 +163,36 @@ export interface components {
             type: "answer_delta";
             /** Text */
             text: string;
+        };
+        /** CharacterItem */
+        CharacterItem: {
+            /** Ref */
+            ref: string;
+            /** Name */
+            name: string;
+            /** Alias */
+            alias: string | null;
+            /** Continuity */
+            continuity: string;
+            /** Is Mcu */
+            is_mcu: boolean;
+            /** Image Url */
+            image_url: string | null;
+            /** Actors */
+            actors: string[];
+            /** Variant */
+            variant: string | null;
+        };
+        /** CharacterPage */
+        CharacterPage: {
+            /** Items */
+            items: components["schemas"]["CharacterItem"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
         };
         /**
          * ChatRequest
@@ -127,6 +256,14 @@ export interface components {
             duration_s: number;
         };
         /**
+         * ErrorDetail
+         * @description What went wrong, for people. FastAPI's own errors have the same shape.
+         */
+        ErrorDetail: {
+            /** Detail */
+            detail: string;
+        };
+        /**
          * ErrorEvent
          * @description The turn failed (for example, Ollama isn't running). The last event of that turn.
          */
@@ -186,6 +323,49 @@ export interface components {
             ok: boolean;
             /** Duration Ms */
             duration_ms: number;
+        };
+        /**
+         * TitleItem
+         * @description A movie, or one season of a show.
+         */
+        TitleItem: {
+            /** Ref */
+            ref: string;
+            kind: components["schemas"]["TitleKind"];
+            /** Name */
+            name: string;
+            /** Season */
+            season: number | null;
+            /** Release Date */
+            release_date: string | null;
+            /** Upcoming */
+            upcoming: boolean;
+            /** Phase */
+            phase: number | null;
+            /** Continuity */
+            continuity: string;
+            /** Is Mcu */
+            is_mcu: boolean;
+            /** Cover Url */
+            cover_url: string | null;
+            /** Lead Image Url */
+            lead_image_url: string | null;
+        };
+        /**
+         * TitleKind
+         * @enum {string}
+         */
+        TitleKind: "movie" | "show";
+        /** TitlePage */
+        TitlePage: {
+            /** Items */
+            items: components["schemas"]["TitleItem"][];
+            /** Total */
+            total: number;
+            /** Offset */
+            offset: number;
+            /** Limit */
+            limit: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -267,6 +447,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthReport"];
+                };
+            };
+        };
+    };
+    titles_api_titles_get: {
+        parameters: {
+            query?: {
+                /** @description Only the MCU's own titles or characters. */
+                mcu_only?: boolean;
+                kind?: components["schemas"]["TitleKind"] | null;
+                /** @description How many matches to skip. */
+                offset?: number;
+                /** @description The most matches to return. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitlePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The database isn't reachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    characters_api_characters_get: {
+        parameters: {
+            query?: {
+                /** @description Keep only names containing this text, in any case. */
+                q?: string;
+                /** @description Only the MCU's own titles or characters. */
+                mcu_only?: boolean;
+                /** @description How many matches to skip. */
+                offset?: number;
+                /** @description The most matches to return. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CharacterPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The database isn't reachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    actors_api_actors_get: {
+        parameters: {
+            query?: {
+                /** @description Keep only names containing this text, in any case. */
+                q?: string;
+                /** @description How many matches to skip. */
+                offset?: number;
+                /** @description The most matches to return. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActorPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The database isn't reachable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
         };

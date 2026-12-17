@@ -162,6 +162,20 @@ def test_titles_sharing_an_article_store_it_once(
     assert len(chunks_of(session_factory, "Quiet Town (TV series)")) == 2
 
 
+def test_wiki_run_stores_each_articles_lead_image(session_factory: sessionmaker[Session]) -> None:
+    seed_titles(session_factory, SAMPLE_TITLES)
+    fake = sample_wiki()
+    fake.articles["Copper Falcon (2008 film)"].lead_image = "Copper_Falcon_poster.jpg"
+    run(session_factory, fake)
+    with session_factory() as s:
+        rows = s.execute(select(WikiArticle.title, WikiArticle.lead_image_url))
+        images = {row.title: row.lead_image_url for row in rows}
+    assert images.pop("Copper Falcon (2008 film)") == (
+        "https://upload.wikimedia.test/thumb/Copper_Falcon_poster.jpg/200px-Copper_Falcon_poster.jpg"
+    )
+    assert images and set(images.values()) == {None}  # the other articles have none
+
+
 def test_failed_fetch_leaves_wiki_data_unchanged(
     session_factory: sessionmaker[Session],
 ) -> None:  # Review Focus 2

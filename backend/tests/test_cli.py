@@ -313,19 +313,19 @@ def test_cli_serve_answers_through_the_real_loop(
     monkeypatch.setattr(cli, "build_chat_model", lambda settings: model)
     monkeypatch.setattr(cli, "build_embedder", lambda settings: FakeEmbedder(dimensions=3))
     monkeypatch.setattr(cli, "build_ollama_http", ollama_listing_every_model)
-    served: list[tuple[str, int, list[dict[str, Any]], Response]] = []
+    served: list[tuple[str, int, list[dict[str, Any]], Response, Response]] = []
 
-    def serve_two_requests(app: FastAPI, host: str, port: int) -> None:
+    def serve_three_requests(app: FastAPI, host: str, port: int) -> None:
         # The requests go while the server "runs": `serve` closes its clients after it.
         with TestClient(app) as http:
             question = {"question": "When did Copper Falcon Returns come out?"}
             events = sse_events(http.post("/api/chat", json=question).text)
-            served.append((host, port, events, http.get("/api/health")))
+            served.append((host, port, events, http.get("/api/health"), http.get("/api/titles")))
 
-    monkeypatch.setattr(cli, "run_server", serve_two_requests)
+    monkeypatch.setattr(cli, "run_server", serve_three_requests)
 
     assert main(["serve"]) == 0
-    [(host, port, events, health)] = served
+    [(host, port, events, health, titles)] = served
     assert (host, port) == ("127.0.0.1", 8000)
     assert events[0]["type"] == "step" and events[0]["tool"] == "get_title"
     assert "".join(e["text"] for e in events if e["type"] == "answer_delta") == "In 2010."
@@ -333,12 +333,19 @@ def test_cli_serve_answers_through_the_real_loop(
     assert "title:movie:2" in [source["ref"] for source in events[-1]["sources"]]
     assert health.status_code == 200
     assert health.json()["checks"][0]["message"] == "Connected. 6 titles."
+    assert titles.status_code == 200 and titles.json()["total"] == 5  # the MCU's
 
 
 def test_cli_openapi_prints_the_schema(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["openapi"]) == 0
     schema = json.loads(capsys.readouterr().out)
-    assert {"/api/chat", "/api/health"} <= set(schema["paths"])
+    assert {
+        "/api/chat",
+        "/api/health",
+        "/api/titles",
+        "/api/characters",
+        "/api/actors",
+    } <= set(schema["paths"])
 
 
 EVAL_QUESTIONS = """\

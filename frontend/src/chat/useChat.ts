@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { ChatRequestError, streamChat } from "../api/chat";
 import {
   CONNECTION_LOST,
@@ -19,6 +19,9 @@ export interface Chat {
   stop: () => void;
   /** Stops any answer on its way and clears the chat. */
   newChat: () => void;
+  /** The question being typed, kept here so it survives a visit to another page. */
+  draft: string;
+  setDraft: (text: string) => void;
 }
 
 /** The chat's state, and the requests that change it. */
@@ -29,9 +32,11 @@ export function useChat(): Chat {
   const [state, dispatch] = useReducer(chatReducer, initialChatState);
   // The request on its way. A ref holds a value across renders without causing one.
   const request = useRef<AbortController | null>(null);
+  const [draft, setDraft] = useState("");
 
-  // The cleanup runs when the page goes away and stops the request, as SwiftUI cancels
-  // a view's `.task` when the view disappears.
+  // The cleanup runs when the app goes away and stops the request, as SwiftUI cancels a
+  // view's `.task` when the view disappears. (The App owns the chat, so moving between
+  // pages doesn't run it.)
   useEffect(() => () => request.current?.abort(), []);
 
   async function ask(question: string): Promise<TurnStatus> {
@@ -68,5 +73,5 @@ export function useChat(): Chat {
   }
 
   const pending = state.turns.at(-1)?.status === "pending";
-  return { turns: state.turns, pending, ask, stop, newChat };
+  return { turns: state.turns, pending, ask, stop, newChat, draft, setDraft };
 }

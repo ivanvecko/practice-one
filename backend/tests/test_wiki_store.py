@@ -28,9 +28,22 @@ SECOND_FETCH = datetime(2026, 12, 8, tzinfo=UTC)
 ARTICLE_TITLE = "Copper Falcon (2008 film)"
 
 
-def article(page_id: int = 101, title: str = ARTICLE_TITLE, revision_id: int = 1001) -> ArticleText:
+def article(
+    page_id: int = 101,
+    title: str = ARTICLE_TITLE,
+    revision_id: int = 1001,
+    lead_image_url: str | None = None,
+) -> ArticleText:
     url = f"https://wikipedia.test/wiki/{title.replace(' ', '_')}"
-    return ArticleText(page_id, title, url, revision_id, extract="", is_disambiguation=False)
+    return ArticleText(
+        page_id,
+        title,
+        url,
+        revision_id,
+        extract="",
+        is_disambiguation=False,
+        lead_image_url=lead_image_url,
+    )
 
 
 def draft(position: int, text: str, section: str = "Plot") -> ChunkDraft:
@@ -97,6 +110,20 @@ def test_upsert_articles_twice_updates_title_and_revision_by_page_id(
             select(WikiArticle.title, WikiArticle.revision_id, WikiArticle.fetched_at)
         ).one()
         assert tuple(row) == (ARTICLE_TITLE, 1002, SECOND_FETCH)
+
+
+def test_upsert_articles_stores_the_lead_image_and_clears_it_when_it_is_gone(
+    session_factory: sessionmaker[Session],
+) -> None:
+    poster = "https://upload.wikimedia.test/thumb/Poster.jpg/200px-Poster.jpg"
+    with session_factory.begin() as s:
+        upsert_articles(s, [article(lead_image_url=poster)], FIRST_FETCH)
+    with session_factory() as s:
+        assert s.scalar(select(WikiArticle.lead_image_url)) == poster
+    with session_factory.begin() as s:
+        upsert_articles(s, [article()], SECOND_FETCH)
+    with session_factory() as s:
+        assert s.scalar(select(WikiArticle.lead_image_url)) is None
 
 
 def test_sync_chunks_keeps_unchanged_rows_with_their_id_and_embedding(

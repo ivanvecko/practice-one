@@ -1,8 +1,8 @@
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
-import type { HealthResult } from "../api/health";
+import { type KeyboardEvent, useEffect, useRef } from "react";
+import { healthProblems } from "../health/HealthBanner";
+import type { Health } from "../health/useHealth";
 import { TurnView } from "./TurnView";
-import { useChat } from "./useChat";
-import { useHealth } from "./useHealth";
+import type { Chat } from "./useChat";
 
 const EXAMPLES = [
   "What should I watch before Endgame, in story order?",
@@ -11,10 +11,9 @@ const EXAMPLES = [
 ];
 const MAX_QUESTION_CHARS = 2_000; // the backend refuses longer questions
 
-export function ChatPage() {
-  const chat = useChat();
-  const health = useHealth();
-  const [draft, setDraft] = useState("");
+/** The chat. Its state comes from the App, which keeps it while other pages are open. */
+export function ChatPage({ chat, health }: { chat: Chat; health: Health }) {
+  const { draft, setDraft } = chat;
   const lastTurn = useRef<HTMLElement>(null);
 
   // Scroll a new turn into view when it's asked. The effect runs when the number of
@@ -57,8 +56,6 @@ export function ChatPage() {
           <span className="model">{health.result.report.chat_model}</span>
         )}
       </div>
-
-      <HealthBanner result={health.result} onRecheck={health.recheck} />
 
       {chat.turns.length === 0 ? (
         <div className="examples">
@@ -105,31 +102,4 @@ export function ChatPage() {
       </form>
     </div>
   );
-}
-
-/** Shown only when something the chat needs isn't working. It never blocks sending. */
-function HealthBanner({ result, onRecheck }: { result: HealthResult | null; onRecheck: () => void }) {
-  const problems = healthProblems(result);
-  if (problems.length === 0) return null;
-  return (
-    <div className="health-banner" role="alert">
-      <p>Something the chat needs isn't working:</p>
-      <ul>
-        {problems.map((problem) => (
-          <li key={problem}>{problem}</li>
-        ))}
-      </ul>
-      <button type="button" onClick={onRecheck}>
-        Check again
-      </button>
-    </div>
-  );
-}
-
-function healthProblems(result: HealthResult | null): string[] {
-  if (result === null) return []; // the first check is still running
-  if (result.kind === "unreachable") return [result.message];
-  return result.report.checks
-    .filter((check) => !check.ok)
-    .map((check) => `${check.name}: ${check.message}`);
 }

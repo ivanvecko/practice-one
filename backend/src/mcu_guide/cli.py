@@ -37,7 +37,7 @@ from mcu_guide.agent.loop import run_turn
 from mcu_guide.agent.model import ChatMessage, ChatModel, OllamaChatModel
 from mcu_guide.agent.terminal import TurnRunner, run_chat
 from mcu_guide.agent.tools import Toolbox
-from mcu_guide.api.app import create_app
+from mcu_guide.api.app import AppDependencies, create_app
 from mcu_guide.api.health import OLLAMA_TIMEOUT_S, health_report
 from mcu_guide.config import Settings, get_settings
 from mcu_guide.db.base import connection_problem, make_engine, make_session_factory
@@ -274,9 +274,13 @@ def serve_command(settings: Settings) -> int:
         model = build_chat_model(settings)
         http = build_ollama_http(settings)
         try:
+            session_factory = make_session_factory(engine)
             app = create_app(
-                make_turn_runner(make_session_factory(engine), embedder, model),
-                lambda: health_report(engine, http, settings),
+                AppDependencies(
+                    run_turn=make_turn_runner(session_factory, embedder, model),
+                    check_health=lambda: health_report(engine, http, settings),
+                    open_session=session_factory,
+                )
             )
             run_server(app, SERVE_HOST, SERVE_PORT)
         finally:
@@ -306,7 +310,10 @@ def openapi_command() -> int:
 def openapi_schema() -> str:
     """The API's OpenAPI schema as JSON. It only describes the routes, so the app gets
     stand-ins that fail if anything calls them."""
-    return json.dumps(create_app(_not_running, _not_running).openapi(), indent=2) + "\n"
+    stand_ins = AppDependencies(
+        run_turn=_not_running, check_health=_not_running, open_session=_not_running
+    )
+    return json.dumps(create_app(stand_ins).openapi(), indent=2) + "\n"
 
 
 def _not_running(*args: object) -> NoReturn:

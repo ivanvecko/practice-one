@@ -87,6 +87,7 @@ def upsert_articles(
             "url": article.url,
             "revision_id": article.revision_id,
             "fetched_at": fetched_at,
+            "lead_image_url": article.lead_image_url,
         }
         for article in unique.values()
     ]
@@ -95,7 +96,8 @@ def upsert_articles(
     statement = statement.on_conflict_do_update(
         index_elements=[WikiArticle.page_id],
         set_={
-            name: statement.excluded[name] for name in ("title", "url", "revision_id", "fetched_at")
+            name: statement.excluded[name]
+            for name in ("title", "url", "revision_id", "fetched_at", "lead_image_url")
         },
     )
     session.execute(statement)

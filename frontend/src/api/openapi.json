@@ -117,10 +117,386 @@
           }
         }
       }
+    },
+    "/api/titles": {
+      "get": {
+        "summary": "Titles",
+        "description": "Movies and show seasons by release date, with undated titles last.",
+        "operationId": "titles_api_titles_get",
+        "parameters": [
+          {
+            "name": "mcu_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Only the MCU's own titles or characters.",
+              "default": true,
+              "title": "Mcu Only"
+            },
+            "description": "Only the MCU's own titles or characters."
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TitleKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 0,
+              "description": "How many matches to skip.",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "How many matches to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "The most matches to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most matches to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitlePage"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database isn't reachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/characters": {
+      "get": {
+        "summary": "Characters",
+        "description": "Characters by name, searched by name or alias.",
+        "operationId": "characters_api_characters_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Keep only names containing this text, in any case.",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Keep only names containing this text, in any case."
+          },
+          {
+            "name": "mcu_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Only the MCU's own titles or characters.",
+              "default": true,
+              "title": "Mcu Only"
+            },
+            "description": "Only the MCU's own titles or characters."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 0,
+              "description": "How many matches to skip.",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "How many matches to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "The most matches to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most matches to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CharacterPage"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database isn't reachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/actors": {
+      "get": {
+        "summary": "Actors",
+        "description": "Everyone who played a character, by name, with their characters and how many\ntitles those appear in.",
+        "operationId": "actors_api_actors_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Keep only names containing this text, in any case.",
+              "default": "",
+              "title": "Q"
+            },
+            "description": "Keep only names containing this text, in any case."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000000000,
+              "minimum": 0,
+              "description": "How many matches to skip.",
+              "default": 0,
+              "title": "Offset"
+            },
+            "description": "How many matches to skip."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "The most matches to return.",
+              "default": 50,
+              "title": "Limit"
+            },
+            "description": "The most matches to return."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActorPage"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database isn't reachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ActorItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "characters": {
+            "items": {
+              "$ref": "#/components/schemas/ActorRole"
+            },
+            "type": "array",
+            "title": "Characters"
+          },
+          "title_count": {
+            "type": "integer",
+            "title": "Title Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "characters",
+          "title_count"
+        ],
+        "title": "ActorItem"
+      },
+      "ActorPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActorItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "limit"
+        ],
+        "title": "ActorPage"
+      },
+      "ActorRole": {
+        "properties": {
+          "ref": {
+            "type": "string",
+            "title": "Ref"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "continuity": {
+            "type": "string",
+            "title": "Continuity"
+          },
+          "is_mcu": {
+            "type": "boolean",
+            "title": "Is Mcu"
+          },
+          "recast": {
+            "type": "boolean",
+            "title": "Recast"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ref",
+          "name",
+          "continuity",
+          "is_mcu",
+          "recast",
+          "variant"
+        ],
+        "title": "ActorRole",
+        "description": "A character an actor played."
+      },
       "AnswerDeltaEvent": {
         "properties": {
           "type": {
@@ -140,6 +516,109 @@
         ],
         "title": "AnswerDeltaEvent",
         "description": "An `AnswerDelta`: the next piece of the answer's text."
+      },
+      "CharacterItem": {
+        "properties": {
+          "ref": {
+            "type": "string",
+            "title": "Ref"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alias"
+          },
+          "continuity": {
+            "type": "string",
+            "title": "Continuity"
+          },
+          "is_mcu": {
+            "type": "boolean",
+            "title": "Is Mcu"
+          },
+          "image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Url"
+          },
+          "actors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Actors"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ref",
+          "name",
+          "alias",
+          "continuity",
+          "is_mcu",
+          "image_url",
+          "actors",
+          "variant"
+        ],
+        "title": "CharacterItem"
+      },
+      "CharacterPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CharacterItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "limit"
+        ],
+        "title": "CharacterPage"
       },
       "ChatRequest": {
         "properties": {
@@ -274,6 +753,20 @@
         "title": "DoneEvent",
         "description": "A `TurnDone`: the last event of a turn that finished."
       },
+      "ErrorDetail": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorDetail",
+        "description": "What went wrong, for people. FastAPI's own errors have the same shape."
+      },
       "ErrorEvent": {
         "properties": {
           "type": {
@@ -401,6 +894,144 @@
         ],
         "title": "StepEvent",
         "description": "A `ToolStep`: one tool call the agent made."
+      },
+      "TitleItem": {
+        "properties": {
+          "ref": {
+            "type": "string",
+            "title": "Ref"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TitleKind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "season": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "release_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Date"
+          },
+          "upcoming": {
+            "type": "boolean",
+            "title": "Upcoming"
+          },
+          "phase": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phase"
+          },
+          "continuity": {
+            "type": "string",
+            "title": "Continuity"
+          },
+          "is_mcu": {
+            "type": "boolean",
+            "title": "Is Mcu"
+          },
+          "cover_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Url"
+          },
+          "lead_image_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Image Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ref",
+          "kind",
+          "name",
+          "season",
+          "release_date",
+          "upcoming",
+          "phase",
+          "continuity",
+          "is_mcu",
+          "cover_url",
+          "lead_image_url"
+        ],
+        "title": "TitleItem",
+        "description": "A movie, or one season of a show."
+      },
+      "TitleKind": {
+        "type": "string",
+        "enum": [
+          "movie",
+          "show"
+        ],
+        "title": "TitleKind"
+      },
+      "TitlePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TitleItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "offset",
+          "limit"
+        ],
+        "title": "TitlePage"
       },
       "ValidationError": {
         "properties": {

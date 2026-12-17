@@ -3,13 +3,14 @@
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass, field
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from mcu_guide.agent.events import AgentEvent, AnswerDelta, Source, ToolStep, TurnDone
 from mcu_guide.agent.model import ChatMessage
-from mcu_guide.api.app import create_app
+from mcu_guide.api.app import AppDependencies, create_app
 from mcu_guide.api.schemas import MAX_QUESTION_CHARS, HealthCheck, HealthReport
-from tests.fakes.http_api import sse_events
+from tests.fakes.http_api import not_called, sse_events
 
 STEP = ToolStep(
     1, "get_title", {"title": "title:movie:1"}, "Copper Falcon (2008 movie, MCU)", True, 9
@@ -36,8 +37,17 @@ class ScriptedRunner:
         yield from self.script
 
 
+def app(runner: ScriptedRunner | None = None, report: HealthReport = GOOD) -> FastAPI:
+    deps = AppDependencies(
+        run_turn=runner or ScriptedRunner([DONE]),
+        check_health=lambda: report,
+        open_session=not_called,  # these tests don't read the database
+    )
+    return create_app(deps)
+
+
 def client(runner: ScriptedRunner | None = None, report: HealthReport = GOOD) -> TestClient:
-    return TestClient(create_app(runner or ScriptedRunner([DONE]), lambda: report))
+    return TestClient(app(runner, report))
 
 
 def test_chat_streams_the_turns_events_as_server_sent_events() -> None:
@@ -75,8 +85,8 @@ def test_health_answers_200_when_ok_and_503_with_the_same_report_when_not() -> N
     assert HealthReport.model_validate(response.json()) == bad
 
 
-def test_the_openapi_schema_describes_the_chat_events() -> None:
-    schema = create_app(ScriptedRunner([]), lambda: GOOD).openapi()
+def test_the_openapi_schema_describes_the_chat_events_and_the_lists() -> None:
+    schema = app(ScriptedRunner([])).openapi()
     assert {
         "StepEvent",
         "AnswerDeltaEvent",
@@ -84,7 +94,13 @@ def test_the_openapi_schema_describes_the_chat_events() -> None:
         "ErrorEvent",
         "ChatRequest",
         "HealthReport",
+        "TitlePage",
+        "CharacterPage",
+        "ActorPage",
+        "ErrorDetail",
     } <= set(schema["components"]["schemas"])
     chat_responses = schema["paths"]["/api/chat"]["post"]["responses"]
     assert "text/event-stream" in chat_responses["200"]["content"]
     assert "503" in schema["paths"]["/api/health"]["get"]["responses"]
+    for path in ["/api/titles", "/api/characters", "/api/actors"]:
+        assert "503" in schema["paths"][path]["get"]["responses"]

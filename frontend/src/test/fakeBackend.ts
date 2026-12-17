@@ -1,6 +1,7 @@
 /**
  * A fake backend for the page tests: it replaces `fetch`, so no server runs. Each chat
- * request gets a stream the test writes to with `send`, one event at a time.
+ * request gets a stream the test writes to with `send`, one event at a time. Each list
+ * request gets what `answerList` returns for it.
  */
 import { vi } from "vitest";
 import type { ChatEvent, ChatRequest, HealthReport } from "../api/types";
@@ -29,7 +30,31 @@ export interface FakeBackend {
   sendText(text: string): void;
   /** Closes the latest chat stream. */
   end(): void;
+  /** Every list request (titles, characters, actors), in order, with its query. */
+  listRequests: URL[];
+  /** What a list request gets. A test may replace it; by default, an empty page. A promise
+   * holds the answer back until the test resolves it. */
+  answerList: (url: URL) => ListAnswer | Promise<ListAnswer>;
 }
+
+/** A list endpoint's answer: a status and JSON body, or "down" (Vite's 502). */
+export type ListAnswer = { status: number; body: unknown } | "down";
+
+/** A 200 answer with one page of `items`; `total` defaults to the number of items. */
+export function listPage<Item>(
+  items: Item[],
+  options: { total?: number; offset?: number } = {},
+): ListAnswer {
+  const body = {
+    items,
+    total: options.total ?? items.length,
+    offset: options.offset ?? 0,
+    limit: 50,
+  };
+  return { status: 200, body };
+}
+
+const LIST_PATHS = ["/api/titles", "/api/characters", "/api/actors"];
 
 export interface FakeBackendOptions {
   health?: HealthReport | "down";
@@ -56,6 +81,8 @@ export function installFakeBackend(options: FakeBackendOptions = {}): FakeBacken
     end() {
       stream?.close();
     },
+    listRequests: [],
+    answerList: () => listPage([]),
   };
 
   function fakeFetch(url: string, init: RequestInit = {}): Promise<Response> {
@@ -80,6 +107,13 @@ export function installFakeBackend(options: FakeBackendOptions = {}): FakeBacken
       });
       return Promise.resolve(
         new Response(body, { headers: { "content-type": "text/event-stream" } }),
+      );
+    }
+    const parsed = new URL(url, "http://localhost:5173");
+    if (LIST_PATHS.includes(parsed.pathname)) {
+      backend.listRequests.push(parsed);
+      return Promise.resolve(backend.answerList(parsed)).then((answer) =>
+        answer === "down" ? proxyDown() : json(answer.status, answer.body),
       );
     }
     return Promise.reject(new Error(`The fake backend has no ${url}.`));

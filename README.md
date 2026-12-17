@@ -2,7 +2,7 @@
 
 A practice project: a chat agent that answers questions about Marvel films and TV shows from
 our own database, running on local models through Ollama, in the terminal and in the browser,
-plus a few list pages.
+plus three list pages: movies and shows, characters, and actors.
 
 - Design: [docs/superpowers/specs/2026-12-01-mcu-guide-design.md](docs/superpowers/specs/2026-12-01-mcu-guide-design.md)
 - Plans: [stage 1, MCUAPI import](docs/superpowers/plans/2026-12-01-mcu-guide-plan-1-data-import.md),
@@ -10,12 +10,14 @@ plus a few list pages.
   [stage 3, agent core](docs/superpowers/plans/2026-12-02-mcu-guide-plan-3-agent-core.md),
   [stage 4, eval](docs/superpowers/plans/2026-12-02-mcu-guide-plan-4-eval.md),
   [stage 5, improvement](docs/superpowers/plans/2026-12-03-mcu-guide-plan-5-improvement.md),
-  [stage 6, chat in the browser](docs/superpowers/plans/2026-12-04-mcu-guide-plan-6-browser-chat.md)
+  [stage 6, chat in the browser](docs/superpowers/plans/2026-12-04-mcu-guide-plan-6-browser-chat.md),
+  [stage 7, list pages](docs/superpowers/plans/2026-12-07-mcu-guide-plan-7-list-pages.md)
 
 So far the backend can copy all [MCUAPI](https://github.com/AugustoMarcelo/mcuapi) data into
 Postgres, match every title to its English Wikipedia article, and store the articles' story
 text as embedded chunks for plot search. On top of that, a chat agent answers questions with
-six tools over that data, in the terminal and on a web page. The list pages come in stage 7.
+six tools over that data, in the terminal and on a web page, and three list pages show the
+data itself.
 
 ## Prerequisites (macOS)
 
@@ -73,7 +75,8 @@ make db-setup migrate import wiki
 
 - `wiki` finds each title's English Wikipedia article, keeps the lead and the story
   sections (Plot, Premise, Synopsis, Episodes), cuts them into chunks, and embeds the
-  chunks with Ollama. Run it after every `import`. Text that didn't change keeps its
+  chunks with Ollama. It also keeps the address of each article's lead image (usually the
+  poster). Run it after every `import`. Text that didn't change keeps its
   embedding. It's slow on purpose: Wikimedia allows only 10 requests a minute for a
   User-Agent without contact details, so a run takes about 50 minutes. If you put contact
   details in `HTTP_USER_AGENT` in your `.env` (see `.env.example`), the limit is 200 a
@@ -179,13 +182,15 @@ being written, `make serve` first lets it finish; press Ctrl-C again to stop at 
 - Enter sends, Shift+Enter adds a line. While an answer is on its way, the Send button reads
   Stop: like Ctrl-C in the terminal, it stops the answer, and the backend stops the turn
   after its current step. New chat stops any answer and starts over.
-- When something the chat needs isn't working (Postgres, Ollama, a model, or the backend
-  itself), a banner says what, and how to fix it. "Check again" checks again; the page also
-  checks after a failed answer, and after a finished one while the banner shows a problem.
-  The banner never blocks sending.
+- When something the MCU Guide needs isn't working (Postgres, Ollama, a model, or the
+  backend itself), a banner above every page says what, and how to fix it. "Check again"
+  checks again; the page also checks after a failed answer, and, while the banner shows a
+  problem, after a finished answer or a list page's answer. The banner never blocks
+  sending.
 - When an answer fails part-way (Ollama or the backend stops), the page keeps the text so
   far and says under it what went wrong.
-- Nothing is saved. The conversation lives in the page, and a reload starts over. As in the
+- Nothing is saved. The conversation lives in the open tab: moving to a list page and back
+  keeps it, a reload starts over. As in the
   terminal, the model sees the last 6 finished questions and answers; a failed or stopped
   answer isn't sent back.
 - Answers show `**bold**` in bold. Any other Markdown shows its raw characters.
@@ -193,6 +198,51 @@ being written, `make serve` first lets it finish; press Ctrl-C again to stop at 
 The page's TypeScript types for the API (`frontend/src/api/`) are generated from the
 backend's schema. After changing the API's models (`backend/src/mcu_guide/api/schemas.py`),
 run `make types` and commit the two changed files. CI fails when they are out of date.
+
+## List pages
+
+With `make serve` and `make web` running, the header links to four pages: Chat, Movies &
+shows, Characters and Actors. The list pages read the database directly, without the model,
+so they work while Ollama is stopped.
+
+- **Movies & shows** (`/titles`): every movie and show season in release order, with titles
+  that have no date yet at the end. Each row shows the poster, the kind and season, the
+  release date (or "Date not announced"), the phase and the continuity; titles not out yet
+  are tagged "Upcoming". Filters: MCU only (on by default) and All, Movies or Shows.
+- **Characters** (`/characters`): every character by name, with the alias, the continuity
+  when it isn't the MCU, and who played them. MCUAPI keeps a character's variants from
+  other universes as characters of their own, with the same name, so a variant is tagged
+  with its universe ("Earth-838 variant", or "Variant" when the data doesn't say). The
+  search finds names and aliases that contain what you type, in any case: "spider" finds
+  Peter Parker through his alias, Spider-Man, but a typo finds nothing. MCU only is on by
+  default.
+- **Actors** (`/actors`): everyone the data lists as playing a character, by name, with
+  their characters (with a variant's universe, as on Characters) and how many titles those
+  appear in. When a role was recast (Bruce Banner, for example), the data doesn't say who
+  played it in which title, so the count reads "in up to N titles"; hovering it says why. The search works as on Characters.
+
+Each page shows 50 rows at a time, with Previous and Next under the list. The filters, the
+search and the page number are in the address (`/characters?q=thor&page=2`), so Back,
+Forward, a reload and a copied link all show the same list. The search waits for typing to
+pause before it asks.
+
+Posters and portraits load straight from the sites MCUAPI links to (Cloudinary, Marvel's
+CDN and TMDB); nothing is downloaded into the repo. MCUAPI has no poster for some titles,
+among them every Netflix show. For those, and when MCUAPI's poster doesn't load, Movies &
+shows uses the lead image of the title's Wikipedia article, from Wikimedia's image server.
+A grey box stands in when a row has no image or none loads.
+
+A database from before the lead images gets them with `make migrate wiki`. That's a full
+wiki run: besides the images, it brings each article's text up to date and embeds the
+chunks that changed. The agent then answers from newer Wikipedia text than the last eval
+saw, so its score may move a little; `make eval` measures it again.
+
+The chat lives above the pages: an answer keeps being written while you browse a list, and
+a dot on the Chat link shows that one is on its way.
+
+The list endpoints are `GET /api/titles`, `/api/characters` and `/api/actors`; FastAPI
+describes them at <http://127.0.0.1:8000/docs> while `make serve` runs. As with the chat,
+run `make types` after changing their models.
 
 ## Run the eval
 
@@ -262,8 +312,10 @@ CI runs the same checks on every push and pull request (`.github/workflows/backe
 
 ## Data and secrets
 
-Downloaded data (MCUAPI records and Wikipedia text) lives only in your local database and
-never goes into git. Wikipedia text is licensed CC BY-SA; the web page credits it next to the
+Downloaded data (MCUAPI records, Wikipedia text and image addresses) lives only in your
+local database and never goes into git. The posters are copyrighted; the pages link to
+them where MCUAPI and Wikipedia keep them and never copy them (Wikipedia itself uses most
+of them under fair use). Wikipedia text is licensed CC BY-SA; the web page credits it next to the
 sources. The overrides file holds only our own title-to-article-name pairs. Test
 fixtures are small and invented. `.env` and the eval results (`backend/evals/results/`) are
 git-ignored.

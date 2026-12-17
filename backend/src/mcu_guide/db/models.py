@@ -201,6 +201,9 @@ class WikiArticle(Base):
     # billion, close to a plain integer's limit of 2.1 billion, hence BigInteger.
     revision_id: Mapped[int] = mapped_column(BigInteger)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # A small copy of the article's lead image on Wikimedia's image server, usually the
+    # poster. The Movies & shows page uses it for a title that has no MCUAPI cover.
+    lead_image_url: Mapped[str | None]
 
 
 class WikiChunk(Base):
